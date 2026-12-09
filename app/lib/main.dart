@@ -2,10 +2,12 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import 'db.dart';
+import 'gate.dart';
 import 'insights.dart';
 import 'models.dart';
 import 'notify.dart';
 import 'parser.dart';
+import 'pin_page.dart';
 import 'range_picker.dart';
 import 'splash.dart';
 import 'sync.dart';
@@ -13,6 +15,8 @@ import 'theme.dart';
 
 const _sms = MethodChannel('pesa/sms');
 const _events = MethodChannel('pesa/events');
+
+final GlobalKey<AppGateState> appGateKey = GlobalKey<AppGateState>();
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -41,7 +45,11 @@ class _ElevateAppState extends State<ElevateApp> {
       themeMode: ThemeMode.light,
       debugShowCheckedModeBanner: false,
       home: _ready
-          ? Home(widget.store)
+          ? AppGate(
+              key: appGateKey,
+              store: widget.store,
+              homeBuilder: (store) => Home(store),
+            )
           : ElevateSplash(onDone: () => setState(() => _ready = true)),
     );
   }
@@ -88,6 +96,8 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     } catch (_) {
       await _import();
     }
+    // Push any offline changes once the session is available and the network is up.
+    await syncWhenOnline(store);
   }
 
   @override
@@ -99,7 +109,11 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed) _import();
+    if (state == AppLifecycleState.resumed) {
+      _import();
+      // Sync quietly whenever we come back online.
+      syncWhenOnline(store);
+    }
   }
 
   Future<void> _load() async {
@@ -280,6 +294,8 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     try {
       await syncNow(store);
       _say('Synced');
+    } on OfflineSyncException catch (e) {
+      _say(e.message);
     } catch (e) {
       _say('Sync failed: $e');
     }
@@ -366,13 +382,60 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
   }
 
   Future<void> _settings() async {
-    final v = await _ask('Sync server', {
-      'Address (https://...)': await store.get('url') ?? '',
-      'Token': await store.get('token') ?? '',
-    });
-    if (v == null) return;
-    await store.set('url', v[0]);
-    await store.set('token', v[1]);
+    final email = await store.get('email') ?? '—';
+    final url = await store.get('url') ?? '—';
+    if (!mounted) return;
+    await showDialog<void>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: Text('Account', style: elevateSerif(size: 20)),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(email, style: elevateSans(weight: FontWeight.w700)),
+            const SizedBox(height: 4),
+            Text(url, style: elevateSans(size: 12, color: PesaColors.muted)),
+            const SizedBox(height: 12),
+            Text(
+              'Your opening PIN stays on this phone and works offline. '
+              'Sync runs when you are online.',
+              style: elevateSans(size: 12, color: PesaColors.muted, height: 1.35),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () async {
+              Navigator.pop(c);
+              await Navigator.of(context).push(
+                MaterialPageRoute(
+                  builder: (_) => SetPinPage(
+                    store: store,
+                    onDone: () {
+                      Navigator.of(context).pop();
+                      _say('PIN updated');
+                    },
+                  ),
+                ),
+              );
+            },
+            child: const Text('Change PIN'),
+          ),
+          TextButton(
+            onPressed: () async {
+              Navigator.pop(c);
+              await appGateKey.currentState?.signOut();
+            },
+            child: Text('Sign out', style: elevateSans(color: PesaColors.rust)),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(c),
+            child: const Text('Close'),
+          ),
+        ],
+      ),
+    );
   }
 
   Future<void> _addCash() async {

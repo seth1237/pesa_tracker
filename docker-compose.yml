@@ -15,7 +15,8 @@ services:
     build: ./server
     environment:
       DATABASE_URL: postgres://postgres:${DB_PASSWORD}@db:5432/pesa
-      SYNC_TOKEN: ${SYNC_TOKEN:?set SYNC_TOKEN}
+      # Optional legacy single-user token. Prefer /auth/register + /auth/login.
+      SYNC_TOKEN: ${SYNC_TOKEN:-}
     ports: ["127.0.0.1:3000:3000"]
     depends_on:
       db: { condition: service_healthy }
