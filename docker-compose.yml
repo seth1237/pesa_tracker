@@ -1,25 +1,17 @@
+# Database only. The Node API runs under PM2 (see server/ecosystem.config.cjs).
 services:
   db:
     image: postgres:16-alpine
     environment:
       POSTGRES_PASSWORD: ${DB_PASSWORD:?set DB_PASSWORD}
       POSTGRES_DB: pesa
-    # Host port 5433 avoids clashing with a local Postgres on 5432.
-    # On a VPS you can drop this ports line and only expose the API via HTTPS.
+    # Host 5433 avoids clashing with other Postgres instances on 5432.
     ports: ["127.0.0.1:5433:5432"]
     volumes: [pgdata:/var/lib/postgresql/data]
     healthcheck:
       test: pg_isready -U postgres -d pesa
       interval: 3s
-  api:
-    build: ./server
-    environment:
-      DATABASE_URL: postgres://postgres:${DB_PASSWORD}@db:5432/pesa
-      # Optional legacy single-user token. Prefer /auth/register + /auth/login.
-      SYNC_TOKEN: ${SYNC_TOKEN:-}
-    # Host 3010 avoids clashing with other apps already on :3000 (common on shared VPSes).
-    ports: ["127.0.0.1:3010:3000"]
-    depends_on:
-      db: { condition: service_healthy }
+      timeout: 3s
+      retries: 10
 volumes:
   pgdata:

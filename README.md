@@ -29,30 +29,27 @@ Create a file named `.env` next to `docker-compose.yml`:
 
 Then `docker compose up -d`. The API binds to `127.0.0.1:3000` only.
 
-## Deploy the sync **server only** (VPS)
-The phone app is **not** hosted on the VPS. You only run the Node + Postgres sync API
-behind HTTPS. Install Elevate APKs on phones separately.
+## Deploy the sync **server only** (VPS + PM2)
+The phone app is **not** hosted on the VPS. Postgres runs in Docker; the Node API
+runs under **PM2** (same as your other backends). nginx terminates HTTPS.
 
 DNS A record for `pesa.codewithseth.co.ke` → your VPS IP (`102.68.86.194`).
 
 On the VPS (as root):
 
-    apt update
-    apt install -y nginx certbot python3-certbot-nginx
-    # Docker: https://docs.docker.com/engine/install/ubuntu/
-
     cd ~/pesa_tracker
-    # You only need server/, docker-compose.yml, .env, deploy/ — not a Flutter build
+    # Edit .env — set DB_PASSWORD and matching DATABASE_URL (see .env.example)
     bash deploy/vps.sh
 
-That starts Postgres + the API on localhost:3000, nginx for `pesa.codewithseth.co.ke`,
-and Let's Encrypt HTTPS.
+Useful PM2 commands:
 
-In the Elevate app on your phone, server address:
-
-    https://pesa.codewithseth.co.ke
+    pm2 list
+    pm2 logs pesa-api
+    pm2 restart pesa-api
 
 Check: `curl -fsS https://pesa.codewithseth.co.ke/health` → `{"ok":true}`
+
+The Android app is preconfigured to use `https://pesa.codewithseth.co.ke`.
 
 Server tests: `cd server && npm install && DATABASE_URL=postgres://... npm test`
 

@@ -5,6 +5,7 @@ import 'db.dart';
 import 'theme.dart';
 
 /// First-run / signed-out screen. Account create and login require the network.
+/// Server URL is baked in ([defaultServerUrl]) — not shown to the user.
 class AuthPage extends StatefulWidget {
   final Store store;
   final VoidCallback onSignedIn;
@@ -16,7 +17,6 @@ class AuthPage extends StatefulWidget {
 }
 
 class _AuthPageState extends State<AuthPage> {
-  final _url = TextEditingController();
   final _email = TextEditingController();
   final _password = TextEditingController();
   bool _create = true;
@@ -31,18 +31,15 @@ class _AuthPageState extends State<AuthPage> {
   }
 
   Future<void> _prefill() async {
-    final url = await widget.store.get('url') ?? '';
+    // Always keep the production API endpoint on device.
+    await widget.store.set('url', defaultServerUrl);
     final email = await widget.store.get('email') ?? '';
     if (!mounted) return;
-    setState(() {
-      _url.text = url;
-      _email.text = email;
-    });
+    setState(() => _email.text = email);
   }
 
   @override
   void dispose() {
-    _url.dispose();
     _email.dispose();
     _password.dispose();
     super.dispose();
@@ -56,12 +53,10 @@ class _AuthPageState extends State<AuthPage> {
     try {
       final session = _create
           ? await registerAccount(
-              url: _url.text,
               email: _email.text,
               password: _password.text,
             )
           : await loginAccount(
-              url: _url.text,
               email: _email.text,
               password: _password.text,
             );
@@ -107,13 +102,6 @@ class _AuthPageState extends State<AuthPage> {
               ]),
             ),
             const SizedBox(height: 22),
-            _field(
-              controller: _url,
-              label: 'Server address',
-              hint: 'https://your-server.example',
-              keyboard: TextInputType.url,
-            ),
-            const SizedBox(height: 14),
             _field(
               controller: _email,
               label: 'Email',

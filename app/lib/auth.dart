@@ -9,6 +9,9 @@ import 'db.dart';
 /// How long the app may stay idle before the local PIN is required again.
 const idleLockAfter = Duration(minutes: 3);
 
+/// Production sync API. Builds ship pointed at this host.
+const defaultServerUrl = 'https://pesa.codewithseth.co.ke';
+
 class AuthSession {
   final String url;
   final String token;
@@ -107,9 +110,9 @@ Future<void> clearSession(Store store) async {
 }
 
 Future<AuthSession> registerAccount({
-  required String url,
   required String email,
   required String password,
+  String url = defaultServerUrl,
 }) =>
     _authPost(
       url: url,
@@ -120,9 +123,9 @@ Future<AuthSession> registerAccount({
     );
 
 Future<AuthSession> loginAccount({
-  required String url,
   required String email,
   required String password,
+  String url = defaultServerUrl,
 }) =>
     _authPost(
       url: url,
@@ -133,15 +136,15 @@ Future<AuthSession> loginAccount({
     );
 
 Future<AuthSession> _authPost({
-  required String url,
+  String url = defaultServerUrl,
   required String path,
   required String email,
   required String password,
   required Set<int> okStatuses,
 }) async {
-  final base = normalizeServerUrl(url);
+  final base = normalizeServerUrl(url.isEmpty ? defaultServerUrl : url);
   if (base.isEmpty) {
-    throw Exception('Enter your sync server address.');
+    throw Exception('Server address is not configured.');
   }
   if (!await serverReachable(base)) {
     throw Exception(

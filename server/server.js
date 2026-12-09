@@ -4,6 +4,29 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { Pool } = require('pg');
 
+/** Load KEY=VALUE lines from a .env file without adding a dependency. */
+function loadEnvFile(file) {
+  if (!fs.existsSync(file)) return;
+  for (const line of fs.readFileSync(file, 'utf8').split('\n')) {
+    const trimmed = line.trim();
+    if (!trimmed || trimmed.startsWith('#')) continue;
+    const i = trimmed.indexOf('=');
+    if (i <= 0) continue;
+    const key = trimmed.slice(0, i).trim();
+    let val = trimmed.slice(i + 1).trim();
+    if (
+      (val.startsWith('"') && val.endsWith('"')) ||
+      (val.startsWith("'") && val.endsWith("'"))
+    ) {
+      val = val.slice(1, -1);
+    }
+    if (process.env[key] === undefined) process.env[key] = val;
+  }
+}
+
+loadEnvFile(path.join(__dirname, '..', '.env'));
+loadEnvFile(path.join(__dirname, '.env'));
+
 const COLS = ['id', 'type', 'amount', 'fee', 'balance', 'party', 'category', 'time', 'updated_at'];
 // Session lifetime: ~10 years so the phone stays signed in.
 const SESSION_MS = 10 * 365 * 24 * 60 * 60 * 1000;
@@ -269,9 +292,11 @@ const migrate = (pool) => pool.query(fs.readFileSync(path.join(__dirname, 'schem
 module.exports = { createServer, migrate, hashPassword, checkPassword };
 
 if (require.main === module) {
-  const { DATABASE_URL, SYNC_TOKEN, PORT = 3000 } = process.env;
+  const { DATABASE_URL, SYNC_TOKEN } = process.env;
+  const PORT = Number(process.env.PORT || 3010);
+  const HOST = process.env.HOST || '127.0.0.1';
   if (!DATABASE_URL) {
-    console.error('Set DATABASE_URL.');
+    console.error('Set DATABASE_URL in .env (see .env.example).');
     process.exit(1);
   }
   // SYNC_TOKEN is optional legacy fallback; accounts are preferred.
@@ -280,9 +305,15 @@ if (require.main === module) {
     process.exit(1);
   }
   const pool = new Pool({ connectionString: DATABASE_URL });
-  migrate(pool).then(() =>
-    createServer(pool, SYNC_TOKEN || null).listen(PORT, () =>
-      console.log(`Listening on ${PORT}`),
-    ),
-  );
+  migrate(pool)
+    .then(() => {
+      const server = createServer(pool, SYNC_TOKEN || null);
+      server.listen(PORT, HOST, () =>
+        console.log(`pesa-api listening on http://${HOST}:${PORT}`),
+      );
+    })
+    .catch((e) => {
+      console.error('Failed to start:', e.message);
+      process.exit(1);
+    });
 }
