@@ -1,0 +1,58 @@
+import 'package:flutter_local_notifications/flutter_local_notifications.dart';
+
+const _channelId = 'elevate_classify';
+const _channelName = 'Transaction purpose';
+
+final FlutterLocalNotificationsPlugin _plugin = FlutterLocalNotificationsPlugin();
+
+bool _ready = false;
+
+Future<void> initNotifications() async {
+  if (_ready) return;
+  const android = AndroidInitializationSettings('@mipmap/ic_launcher');
+  await _plugin.initialize(
+    settings: const InitializationSettings(android: android),
+  );
+  final androidPlugin = _plugin.resolvePlatformSpecificImplementation<
+      AndroidFlutterLocalNotificationsPlugin>();
+  await androidPlugin?.requestNotificationsPermission();
+  await androidPlugin?.createNotificationChannel(
+    const AndroidNotificationChannel(
+      _channelId,
+      _channelName,
+      description: 'Asks you to set a purpose after M-PESA payments',
+      importance: Importance.high,
+    ),
+  );
+  _ready = true;
+}
+
+Future<void> notifyNeedsPurpose({
+  required String party,
+  required String amountLabel,
+  int count = 1,
+}) async {
+  await initNotifications();
+  final title = count > 1 ? '$count payments need a purpose' : 'Set a purpose';
+  final body = count > 1
+      ? 'Open Elevate to classify your latest M-PESA transactions'
+      : '$amountLabel to $party — tap to choose a purpose';
+  await _plugin.show(
+    id: 7101,
+    title: title,
+    body: body,
+    notificationDetails: const NotificationDetails(
+      android: AndroidNotificationDetails(
+        _channelId,
+        _channelName,
+        channelDescription: 'Asks you to set a purpose after M-PESA payments',
+        importance: Importance.high,
+        priority: Priority.high,
+        category: AndroidNotificationCategory.reminder,
+      ),
+    ),
+    payload: 'classify',
+  );
+}
+
+Future<void> clearPurposeNotifications() => _plugin.cancel(id: 7101);

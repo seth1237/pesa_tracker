@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project version="4">
+  <component name="VcsDirectoryMappings">
+    <mapping directory="$PROJECT_DIR$/../ACCORDBACKEND" vcs="Git" />
+    <mapping directory="$PROJECT_DIR$/../ACCORDFRONTEND" vcs="Git" />
+    <mapping directory="$PROJECT_DIR$/../ACCORDJOBS" vcs="Git" />
+    <mapping directory="$PROJECT_DIR$/../ADMINACCORD" vcs="Git" />
+    <mapping directory="$PROJECT_DIR$/../AMANICENTRECBO" vcs="Git" />
+    <mapping directory="$PROJECT_DIR$/../ASTENYX" vcs="Git" />
+    <mapping directory="$PROJECT_DIR$/../EMAIL" vcs="Git" />
+    <mapping directory="$PROJECT_DIR$/../EMAILS" vcs="Git" />
+    <mapping directory="$PROJECT_DIR$/../MASTERS" vcs="Git" />
+    <mapping directory="$PROJECT_DIR$/../Medtrack" vcs="Git" />
+    <mapping directory="$PROJECT_DIR$/../TUMSDA" vcs="Git" />
+    <mapping directory="$PROJECT_DIR$/../aspirecms" vcs="Git" />
+    <mapping directory="$PROJECT_DIR$/../atomic-crm" vcs="Git" />
+    <mapping directory="$PROJECT_DIR$/../atunga" vcs="Git" />
+    <mapping directory="$PROJECT_DIR$/../chatsheet-hero" vcs="Git" />
+    <mapping directory="$PROJECT_DIR$/../dataanalysis" vcs="Git" />
+    <mapping directory="$PROJECT_DIR$/../employeehr" vcs="Git" />
+    <mapping directory="$PROJECT_DIR$/../entry" vcs="Git" />
+    <mapping directory="$PROJECT_DIR$/../haven" vcs="Git" />
+    <mapping directory="$PROJECT_DIR$/../kmhfr-docs" vcs="Git" />
+    <mapping directory="$PROJECT_DIR$/../lattice-mirror" vcs="Git" />
+    <mapping directory="$PROJECT_DIR$/../lockseed" vcs="Git" />
+    <mapping directory="$PROJECT_DIR$/../medtrack" vcs="Git" />
+    <mapping directory="$PROJECT_DIR$/../micro-med" vcs="Git" />
+    <mapping directory="$PROJECT_DIR$/../phonestore" vcs="Git" />
+    <mapping directory="$PROJECT_DIR$/../refine_dashboard" vcs="Git" />
+    <mapping directory="$PROJECT_DIR$/../sethbrand" vcs="Git" />
+    <mapping directory="$PROJECT_DIR$/../snipe-it" vcs="Git" />
+    <mapping directory="$PROJECT_DIR$/../tarumed" vcs="Git" />
+    <mapping directory="$PROJECT_DIR$/../website_astermed" vcs="Git" />
+  </component>
+</project>

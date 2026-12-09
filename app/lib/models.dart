@@ -1,0 +1,146 @@
+/// How a transaction affects your money.
+/// `transfer` moves your own money (M-Shwari, KCB M-PESA), so it is neither
+/// income nor spending. `withdrawal` leaves M-PESA as cash and counts as spending.
+enum TxType { income, expense, withdrawal, transfer }
+
+/// Budget window used when setting and checking limits.
+enum BudgetPeriod { week, month }
+
+class Tx {
+  final String id; // M-PESA code, or M-... for manual entries
+  final TxType type;
+  final int amount; // cents
+  final int fee; // cents
+  final int? balance; // cents
+  final String party;
+  final String category;
+  final DateTime time;
+  final int updatedAt; // ms since epoch, newest edit wins on sync
+  final bool needsReview; // true until the user confirms a category
+
+  const Tx({
+    required this.id,
+    required this.type,
+    required this.amount,
+    this.fee = 0,
+    this.balance,
+    required this.party,
+    required this.category,
+    required this.time,
+    required this.updatedAt,
+    this.needsReview = false,
+  });
+
+  Tx copyWith({String? category, int? updatedAt, bool? needsReview}) => Tx(
+        id: id,
+        type: type,
+        amount: amount,
+        fee: fee,
+        balance: balance,
+        party: party,
+        category: category ?? this.category,
+        time: time,
+        updatedAt: updatedAt ?? this.updatedAt,
+        needsReview: needsReview ?? this.needsReview,
+      );
+
+  Map<String, Object?> toMap() => {
+        'id': id,
+        'type': type.name,
+        'amount': amount,
+        'fee': fee,
+        'balance': balance,
+        'party': party,
+        'category': category,
+        'time': time.millisecondsSinceEpoch,
+        'updated_at': updatedAt,
+        'needs_review': needsReview ? 1 : 0,
+      };
+
+  factory Tx.fromMap(Map<String, Object?> m) => Tx(
+        id: m['id'] as String,
+        type: TxType.values.byName(m['type'] as String),
+        amount: (m['amount'] as num).toInt(),
+        fee: (m['fee'] as num).toInt(),
+        balance: (m['balance'] as num?)?.toInt(),
+        party: m['party'] as String,
+        category: m['category'] as String,
+        time: DateTime.fromMillisecondsSinceEpoch((m['time'] as num).toInt()),
+        updatedAt: (m['updated_at'] as num).toInt(),
+        needsReview: ((m['needs_review'] as num?)?.toInt() ?? 0) == 1,
+      );
+}
+
+class Budget {
+  final String category;
+  final BudgetPeriod period;
+  final int amount; // cents
+
+  const Budget({
+    required this.category,
+    required this.period,
+    required this.amount,
+  });
+}
+
+/// Preset or custom viewing window for the dashboard and history.
+enum PeriodPreset { today, week, month, custom }
+
+class DateSpan {
+  final DateTime start; // inclusive
+  final DateTime end; // exclusive
+  final PeriodPreset preset;
+
+  const DateSpan({required this.start, required this.end, required this.preset});
+
+  Duration get length => end.difference(start);
+
+  DateSpan get previous {
+    final d = length;
+    return DateSpan(start: start.subtract(d), end: start, preset: PeriodPreset.custom);
+  }
+
+  static DateSpan forPreset(PeriodPreset preset, {DateTime? now}) {
+    final n = now ?? DateTime.now();
+    final today = DateTime(n.year, n.month, n.day);
+    switch (preset) {
+      case PeriodPreset.today:
+        return DateSpan(
+          start: today,
+          end: today.add(const Duration(days: 1)),
+          preset: PeriodPreset.today,
+        );
+      case PeriodPreset.week:
+        final weekday = today.weekday; // Mon=1
+        final start = today.subtract(Duration(days: weekday - 1));
+        return DateSpan(
+          start: start,
+          end: start.add(const Duration(days: 7)),
+          preset: PeriodPreset.week,
+        );
+      case PeriodPreset.month:
+        final start = DateTime(n.year, n.month);
+        return DateSpan(
+          start: start,
+          end: DateTime(n.year, n.month + 1),
+          preset: PeriodPreset.month,
+        );
+      case PeriodPreset.custom:
+        return DateSpan(
+          start: today.subtract(const Duration(days: 6)),
+          end: today.add(const Duration(days: 1)),
+          preset: PeriodPreset.custom,
+        );
+    }
+  }
+
+  String get label {
+    String d(DateTime t) => '${t.day}/${t.month}/${t.year}';
+    return switch (preset) {
+      PeriodPreset.today => 'Today',
+      PeriodPreset.week => 'This week',
+      PeriodPreset.month => 'This month',
+      PeriodPreset.custom => '${d(start)} – ${d(end.subtract(const Duration(days: 1)))}',
+    };
+  }
+}
