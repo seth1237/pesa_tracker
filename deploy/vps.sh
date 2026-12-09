@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
-# Deploy Elevate sync API on the VPS behind nginx at pesa.codewithseth.co.ke
+# Deploy Elevate sync API ONLY (Postgres + Node) behind nginx.
+# Does not build or host the Flutter Android app — phones install the APK separately.
+# Domain: pesa.codewithseth.co.ke
 set -euo pipefail
 
 DOMAIN="${DOMAIN:-pesa.codewithseth.co.ke}"
@@ -41,9 +43,9 @@ fi
 echo "==> Building and starting containers"
 docker compose up -d --build
 
-echo "==> Waiting for /health on localhost:3000"
+echo "==> Waiting for /health on localhost:3010"
 for i in $(seq 1 30); do
-  if curl -fsS http://127.0.0.1:3000/health >/dev/null 2>&1; then
+  if curl -fsS http://127.0.0.1:3010/health >/dev/null 2>&1; then
     echo "API is up."
     break
   fi
@@ -72,7 +74,6 @@ else
 fi
 
 echo
-echo "Done."
-echo "  Health:  https://$DOMAIN/health"
-echo "  App URL: https://$DOMAIN"
-echo "In Elevate, use server address: https://$DOMAIN"
+echo "Done (server only — no mobile app on this host)."
+echo "  Health: https://$DOMAIN/health"
+echo "On the phone, set Elevate server address to: https://$DOMAIN"

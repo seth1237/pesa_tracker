@@ -17,7 +17,8 @@ services:
       DATABASE_URL: postgres://postgres:${DB_PASSWORD}@db:5432/pesa
       # Optional legacy single-user token. Prefer /auth/register + /auth/login.
       SYNC_TOKEN: ${SYNC_TOKEN:-}
-    ports: ["127.0.0.1:3000:3000"]
+    # Host 3010 avoids clashing with other apps already on :3000 (common on shared VPSes).
+    ports: ["127.0.0.1:3010:3000"]
     depends_on:
       db: { condition: service_healthy }
 volumes:
