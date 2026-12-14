@@ -7,6 +7,7 @@ import 'insights.dart';
 import 'models.dart';
 import 'notify.dart';
 import 'parser.dart';
+import 'party_memory.dart';
 import 'pin_page.dart';
 import 'range_picker.dart';
 import 'splash.dart';
@@ -89,14 +90,20 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
   }
 
   Future<void> _bootstrap() async {
+    // Show what is already on the phone first — never wait on SMS.
+    await _load();
+    await store.applyRememberedToPending();
+    await _load();
     try {
       await _sms.invokeMethod<void>('ensurePermissions');
       final action = await _sms.invokeMethod<String>('consumeLaunchAction');
-      await _import(forceClassify: action == 'classify');
+      await _import(
+        forceClassify: action == 'classify',
+        quiet: true,
+      );
     } catch (_) {
-      await _import();
+      await _import(quiet: true);
     }
-    // Push any offline changes once the session is available and the network is up.
     await syncWhenOnline(store);
   }
 
@@ -110,8 +117,8 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
-      _import();
-      // Sync quietly whenever we come back online.
+      // Additive SMS update only — existing rows stay put.
+      _import(quiet: true);
       syncWhenOnline(store);
     }
   }
@@ -133,7 +140,10 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
   }
 
-  Future<void> _import({bool forceClassify = false}) async {
+  Future<void> _import({
+    bool forceClassify = false,
+    bool quiet = false,
+  }) async {
     if (_busy) return;
     _busy = true;
     try {
@@ -144,11 +154,13 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
             received: DateTime.fromMillisecondsSinceEpoch(m['date'] as int));
         if (tx != null) found.add(tx);
       }
+      // addNew only inserts unknown ids — never deletes or replaces existing rows.
       final added = await store.addNew(found);
+      await store.applyRememberedToPending();
       await _load();
       final autoTagged = added.where((t) => !t.needsReview).length;
       final needsPurpose = added.where((t) => t.needsReview).toList();
-      if (added.isNotEmpty && mounted) {
+      if (added.isNotEmpty && mounted && !quiet) {
         if (autoTagged > 0 && needsPurpose.isEmpty) {
           _say(
             'Imported ${added.length}. Reused saved purposes for known accounts.',
@@ -162,12 +174,17 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
             'Imported ${added.length} transaction${added.length == 1 ? '' : 's'}',
           );
         }
+      } else if (added.isNotEmpty && mounted && quiet && autoTagged == added.length) {
+        // Silent when everything auto-tagged from memory.
+      } else if (added.isNotEmpty && mounted && quiet) {
+        _say(
+          '${added.length} new · ${needsPurpose.length} need a purpose',
+        );
       }
-      final pending = needsPurpose.isNotEmpty
-          ? needsPurpose
-          : (forceClassify || added.isEmpty
-              ? await store.pendingReview()
-              : <Tx>[]);
+      // Only prompt for brand-new unallocated txs (or notification tap).
+      final pending = forceClassify
+          ? await store.pendingReview()
+          : needsPurpose;
       if (pending.isNotEmpty && mounted) {
         final first = pending.first;
         await notifyNeedsPurpose(
@@ -179,7 +196,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
         await clearPurposeNotifications();
       }
     } on PlatformException catch (e) {
-      _say(e.message ?? 'Could not read messages');
+      if (!quiet) _say(e.message ?? 'Could not read messages');
       await _load();
     } finally {
       _busy = false;
@@ -201,6 +218,70 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     return name;
   }
 
+  Future<void> _renamePurpose(String current) async {
+    final v = await _ask('Rename purpose', {'New name': current});
+    final name = v?[0].trim() ?? '';
+    if (name.isEmpty || name == current) return;
+    if (name.toLowerCase() == otherCategory.toLowerCase()) {
+      _say('Pick a more specific name than Other');
+      return;
+    }
+    try {
+      await store.renameCategory(current, name);
+      if (_expandedCategory == current) {
+        setState(() => _expandedCategory = name);
+      }
+      await _load();
+      _say('Renamed to “$name”');
+    } catch (e) {
+      _say(e.toString().replaceFirst('Exception: ', ''));
+    }
+  }
+
+  Future<void> _removeTxFromPurpose(Tx t, String purpose) async {
+    final action = await showDialog<String>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: Text('Remove from $purpose', style: elevateSerif(size: 18)),
+        content: Text(
+          '${t.party}\n${ksh(t.amount + t.fee)}\n\n'
+          'Move this payment to another purpose, or leave it unallocated.',
+          style: elevateSans(size: 14, color: PesaColors.ink, height: 1.35),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(c),
+            child: const Text('Cancel'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(c, 'unassign'),
+            child: Text('Unallocate',
+                style: elevateSans(color: PesaColors.rust, weight: FontWeight.w700)),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(c, 'move'),
+            child: const Text('Move…'),
+          ),
+        ],
+      ),
+    );
+    if (action == null) return;
+    if (action == 'unassign') {
+      await store.removeFromPurpose(t);
+      await _load();
+      _say('Removed from $purpose');
+      return;
+    }
+    final next = await _pickCategory(selected: t.category);
+    if (next == null) return;
+    final cat = await _resolveCategoryChoice(next);
+    if (cat == null) return;
+    // Only this transaction — do not rewrite the account’s remembered purpose.
+    await store.removeFromPurpose(t, newCategory: cat);
+    await _load();
+    _say('Moved to $cat');
+  }
+
   /// Resolves a picker choice; Other opens the create-purpose flow.
   Future<String?> _resolveCategoryChoice(String? choice) async {
     if (choice == null) return null;
@@ -209,14 +290,30 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
   }
 
   Future<void> _classifyQueue(List<Tx> items) async {
-    for (var i = 0; i < items.length; i++) {
+    // Skip accounts already handled when one classification teaches the rest.
+    final doneKeys = <String>{};
+    final remaining = [...items];
+    while (remaining.isNotEmpty) {
       if (!mounted) return;
-      final result = await _classifyDialog(items[i], remaining: items.length - i);
+      final t = remaining.removeAt(0);
+      final key = partyKey(t.party);
+      if (doneKeys.contains(key)) continue;
+      // May already have been auto-tagged by applyPurposeToParty.
+      final stillPending =
+          (await store.pendingReview()).any((x) => x.id == t.id);
+      if (!stillPending) {
+        doneKeys.add(key);
+        continue;
+      }
+      final left = 1 +
+          remaining.where((x) => !doneKeys.contains(partyKey(x.party))).length;
+      final result = await _classifyDialog(t, remaining: left);
       if (result == null || result.skipAll) return;
       if (result.category != null) {
         final cat = await _resolveCategoryChoice(result.category);
         if (cat != null) {
-          await store.setCategory(items[i], cat);
+          await store.setCategory(t, cat);
+          doneKeys.add(key);
           await _load();
         }
       }
@@ -1081,7 +1178,8 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
               label: const Text('New'),
             ),
             child: sorted.isEmpty
-                ? const Text('Import M-PESA messages or add cash out to see a breakdown.',
+                ? const Text(
+                    'Import M-PESA messages or add cash out to see a breakdown.',
                     style: TextStyle(color: PesaColors.muted))
                 : Column(children: [
                     for (final e in sorted) ...[
@@ -1091,10 +1189,24 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
                           _expandedCategory =
                               _expandedCategory == e.key ? null : e.key;
                         }),
+                        onLongPress: () => _renamePurpose(e.key),
                         child: Padding(
                           padding: const EdgeInsets.symmetric(vertical: 8),
-                          child: _categoryBar(
-                              e.key, e.value, _budgets[e.key], r.spent),
+                          child: Row(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Expanded(
+                                child: _categoryBar(
+                                    e.key, e.value, _budgets[e.key], r.spent),
+                              ),
+                              IconButton(
+                                tooltip: 'Rename purpose',
+                                onPressed: () => _renamePurpose(e.key),
+                                icon: const Icon(Icons.edit_outlined,
+                                    size: 18, color: PesaColors.muted),
+                              ),
+                            ],
+                          ),
                         ),
                       ),
                       if (_expandedCategory == e.key)
@@ -1107,28 +1219,43 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
                             borderRadius: BorderRadius.circular(14),
                           ),
                           child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
+                              Text(
+                                'Tap a payment to remove or move it',
+                                style: elevateSans(
+                                    size: 12, color: PesaColors.muted),
+                              ),
+                              const SizedBox(height: 6),
                               for (final t in items.where((x) =>
                                   x.category == e.key &&
                                   (x.type == TxType.expense ||
                                       x.type == TxType.withdrawal ||
                                       x.fee > 0)))
-                                Padding(
-                                  padding: const EdgeInsets.symmetric(vertical: 6),
-                                  child: Row(children: [
-                                    Expanded(
-                                      child: Text(t.party,
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
+                                InkWell(
+                                  onTap: () => _removeTxFromPurpose(t, e.key),
+                                  borderRadius: BorderRadius.circular(10),
+                                  child: Padding(
+                                    padding: const EdgeInsets.symmetric(
+                                        vertical: 8),
+                                    child: Row(children: [
+                                      Expanded(
+                                        child: Text(t.party,
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: const TextStyle(
+                                                color: PesaColors.ink,
+                                                fontWeight: FontWeight.w600)),
+                                      ),
+                                      Text(ksh(t.amount + t.fee),
                                           style: const TextStyle(
                                               color: PesaColors.ink,
-                                              fontWeight: FontWeight.w600)),
-                                    ),
-                                    Text(ksh(t.amount + t.fee),
-                                        style: const TextStyle(
-                                            color: PesaColors.ink,
-                                            fontWeight: FontWeight.w800)),
-                                  ]),
+                                              fontWeight: FontWeight.w800)),
+                                      const SizedBox(width: 6),
+                                      const Icon(Icons.close,
+                                          size: 16, color: PesaColors.muted),
+                                    ]),
+                                  ),
                                 ),
                             ],
                           ),
@@ -1139,17 +1266,21 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
           if (_customCats.isNotEmpty)
             _sectionCard(
               title: 'Your purposes',
-              subtitle: 'Created when you pick Other',
+              subtitle: 'Tap a name to rename it',
               child: Wrap(
                 spacing: 8,
                 runSpacing: 8,
                 children: [
                   for (final name in _customCats)
-                    Chip(
+                    ActionChip(
+                      avatar: const Icon(Icons.edit_outlined,
+                          size: 16, color: PesaColors.forest),
                       label: Text(name,
                           style: const TextStyle(
-                              color: PesaColors.ink, fontWeight: FontWeight.w600)),
+                              color: PesaColors.ink,
+                              fontWeight: FontWeight.w600)),
                       backgroundColor: PesaColors.tealMist,
+                      onPressed: () => _renamePurpose(name),
                     ),
                 ],
               ),

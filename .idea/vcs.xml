@@ -25,6 +25,7 @@
     <mapping directory="$PROJECT_DIR$/../lockseed" vcs="Git" />
     <mapping directory="$PROJECT_DIR$/../medtrack" vcs="Git" />
     <mapping directory="$PROJECT_DIR$/../micro-med" vcs="Git" />
+    <mapping directory="$PROJECT_DIR$" vcs="Git" />
     <mapping directory="$PROJECT_DIR$/../phonestore" vcs="Git" />
     <mapping directory="$PROJECT_DIR$/../refine_dashboard" vcs="Git" />
     <mapping directory="$PROJECT_DIR$/../sethbrand" vcs="Git" />

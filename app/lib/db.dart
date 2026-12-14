@@ -117,8 +117,58 @@ class Store {
     );
   }
 
+  /// Apply a purpose to every transaction that matches this account key.
+  Future<int> applyPurposeToParty(String party, String category) async {
+    final key = partyKey(party);
+    final rows = await _db.query('tx', columns: ['id', 'party']);
+    var n = 0;
+    final now = DateTime.now().millisecondsSinceEpoch;
+    for (final r in rows) {
+      final p = r['party'] as String;
+      if (partyKey(p) != key) continue;
+      await _db.update(
+        'tx',
+        {
+          'category': category,
+          'needs_review': 0,
+          'updated_at': now,
+          'dirty': 1,
+        },
+        where: 'id = ?',
+        whereArgs: [r['id']],
+      );
+      n++;
+    }
+    await rememberPurpose(party, category);
+    return n;
+  }
+
+  /// Fix any pending rows whose account already has a remembered purpose.
+  Future<int> applyRememberedToPending() async {
+    final pending = await pendingReview();
+    var n = 0;
+    for (final t in pending) {
+      final remembered = await purposeForParty(t.party);
+      if (remembered == null) continue;
+      await _db.update(
+        'tx',
+        {
+          'category': remembered,
+          'needs_review': 0,
+          'updated_at': DateTime.now().millisecondsSinceEpoch,
+          'dirty': 1,
+        },
+        where: 'id = ?',
+        whereArgs: [t.id],
+      );
+      n++;
+    }
+    return n;
+  }
+
   /// Inserts new transactions and returns only the ones that were actually added.
   /// Known accounts reuse their last purpose and skip the review prompt.
+  /// Never deletes or overwrites existing rows.
   Future<List<Tx>> addNew(Iterable<Tx> items) async {
     final added = <Tx>[];
     for (final t in items) {
@@ -128,7 +178,8 @@ class Store {
       final review = isSpend && remembered == null;
       final saved = t.copyWith(category: category, needsReview: review);
       final row = saved.toMap()..['dirty'] = 1;
-      final id = await _db.insert('tx', row, conflictAlgorithm: ConflictAlgorithm.ignore);
+      final id =
+          await _db.insert('tx', row, conflictAlgorithm: ConflictAlgorithm.ignore);
       if (id != 0) added.add(saved);
     }
     return added;
@@ -145,7 +196,16 @@ class Store {
           .map(Tx.fromMap)
           .toList();
 
-  Future<void> setCategory(Tx t, String category) async {
+  Future<void> setCategory(
+    Tx t,
+    String category, {
+    bool remember = true,
+    bool applyToSameAccount = true,
+  }) async {
+    if (remember && applyToSameAccount && category != 'Other') {
+      await applyPurposeToParty(t.party, category);
+      return;
+    }
     await _db.update(
       'tx',
       {
@@ -161,7 +221,72 @@ class Store {
       where: 'id = ?',
       whereArgs: [t.id],
     );
-    await rememberPurpose(t.party, category);
+    if (remember) await rememberPurpose(t.party, category);
+  }
+
+  /// Move one transaction out of its purpose without teaching the account.
+  Future<void> removeFromPurpose(Tx t, {String? newCategory}) async {
+    final cat = newCategory ?? 'Other';
+    final needsReview = newCategory == null || newCategory == 'Other';
+    await _db.update(
+      'tx',
+      {
+        ...t
+            .copyWith(
+              category: cat,
+              updatedAt: DateTime.now().millisecondsSinceEpoch,
+              needsReview: needsReview,
+            )
+            .toMap(),
+        'dirty': 1,
+      },
+      where: 'id = ?',
+      whereArgs: [t.id],
+    );
+  }
+
+  /// Rename a custom purpose everywhere it is used.
+  Future<void> renameCategory(String from, String to) async {
+    final next = to.trim();
+    if (next.isEmpty || next == from) return;
+    if (next == 'Other') {
+      throw Exception('Cannot rename to Other');
+    }
+    final exists = await _db.query(
+      'custom_category',
+      where: 'name = ?',
+      whereArgs: [next],
+      limit: 1,
+    );
+    if (exists.isNotEmpty) {
+      throw Exception('A purpose named “$next” already exists');
+    }
+    final now = DateTime.now().millisecondsSinceEpoch;
+    await _db.transaction((db) async {
+      await db.update('tx', {'category': next, 'updated_at': now, 'dirty': 1},
+          where: 'category = ?', whereArgs: [from]);
+      await db.update('budget', {'category': next},
+          where: 'category = ?', whereArgs: [from]);
+      await db.update('party_purpose', {'category': next, 'updated_at': now},
+          where: 'category = ?', whereArgs: [from]);
+      final custom = await db.query('custom_category',
+          where: 'name = ?', whereArgs: [from], limit: 1);
+      if (custom.isNotEmpty) {
+        await db.delete('custom_category', where: 'name = ?', whereArgs: [from]);
+        await db.insert(
+          'custom_category',
+          {'name': next, 'created_at': custom.first['created_at']},
+          conflictAlgorithm: ConflictAlgorithm.replace,
+        );
+      } else {
+        // Built-in or ad-hoc name used on txs — keep a custom row for the new label.
+        await db.insert(
+          'custom_category',
+          {'name': next, 'created_at': now},
+          conflictAlgorithm: ConflictAlgorithm.ignore,
+        );
+      }
+    });
   }
 
   Future<List<Tx>> dirty(int limit) async =>
@@ -229,6 +354,16 @@ class Store {
       {'name': n, 'created_at': DateTime.now().millisecondsSinceEpoch},
       conflictAlgorithm: ConflictAlgorithm.ignore,
     );
+  }
+
+  Future<bool> isCustomCategory(String name) async {
+    final rows = await _db.query(
+      'custom_category',
+      where: 'name = ?',
+      whereArgs: [name],
+      limit: 1,
+    );
+    return rows.isNotEmpty;
   }
 
   Future<String?> get(String key) async {
