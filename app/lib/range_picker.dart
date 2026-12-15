@@ -150,7 +150,7 @@ class _ElevateRangeDialogState extends State<_ElevateRangeDialog> {
     final canConfirm = _start != null && _end != null;
 
     return Dialog(
-      backgroundColor: PesaColors.paper,
+      backgroundColor: PesaColors.surface,
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
       insetPadding: const EdgeInsets.symmetric(horizontal: 18, vertical: 24),
       child: Padding(
@@ -158,36 +158,36 @@ class _ElevateRangeDialogState extends State<_ElevateRangeDialog> {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Text('Select range', style: elevateSerif(size: 22)),
-            const SizedBox(height: 4),
-            const GoldUnderline(width: 48),
-            const SizedBox(height: 8),
+            Text('Select range', style: elevateTitle(size: 20)),
+            const SizedBox(height: 6),
             Text(
-              'Drag the green ends to adjust the period',
-              style: elevateSans(size: 12, color: PesaColors.muted),
+              'Drag the ends to adjust the period',
+              style: elevateBody(size: 12, color: PesaColors.textMuted),
               textAlign: TextAlign.center,
             ),
             const SizedBox(height: 14),
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
               decoration: BoxDecoration(
-                color: PesaColors.cream,
+                color: PesaColors.surface2,
                 borderRadius: BorderRadius.circular(14),
+                border: Border.all(color: PesaColors.line),
               ),
               child: Row(
                 children: [
                   Expanded(
                     child: Text(
                       _fmt(_start),
-                      style: elevateSans(weight: FontWeight.w700),
+                      style: elevateBody(weight: FontWeight.w700),
                       textAlign: TextAlign.center,
                     ),
                   ),
-                  Text('→', style: elevateSans(color: PesaColors.goldDeep)),
+                  Text('→',
+                      style: elevateBody(color: PesaColors.lime)),
                   Expanded(
                     child: Text(
                       _fmt(_end ?? _start),
-                      style: elevateSans(weight: FontWeight.w700),
+                      style: elevateBody(weight: FontWeight.w700),
                       textAlign: TextAlign.center,
                     ),
                   ),
@@ -200,19 +200,19 @@ class _ElevateRangeDialogState extends State<_ElevateRangeDialog> {
                 IconButton(
                   onPressed: () => _shiftMonth(-1),
                   icon: const Icon(Icons.chevron_left_rounded),
-                  color: PesaColors.forest,
+                  color: PesaColors.lime,
                 ),
                 Expanded(
                   child: Text(
                     monthLabel,
                     textAlign: TextAlign.center,
-                    style: elevateSerif(size: 18),
+                    style: elevateTitle(size: 17),
                   ),
                 ),
                 IconButton(
                   onPressed: () => _shiftMonth(1),
                   icon: const Icon(Icons.chevron_right_rounded),
-                  color: PesaColors.forest,
+                  color: PesaColors.lime,
                 ),
               ],
             ),
@@ -224,10 +224,10 @@ class _ElevateRangeDialogState extends State<_ElevateRangeDialog> {
                     child: Text(
                       w,
                       textAlign: TextAlign.center,
-                      style: elevateSans(
+                      style: elevateBody(
                         size: 12,
                         weight: FontWeight.w700,
-                        color: PesaColors.muted,
+                        color: PesaColors.textMuted,
                       ),
                     ),
                   ),
@@ -261,8 +261,9 @@ class _ElevateRangeDialogState extends State<_ElevateRangeDialog> {
                 TextButton(
                   onPressed: () => Navigator.pop(context),
                   child: Text('Cancel',
-                      style: elevateSans(
-                          weight: FontWeight.w700, color: PesaColors.muted)),
+                      style: elevateBody(
+                          weight: FontWeight.w700,
+                          color: PesaColors.textMuted)),
                 ),
                 const Spacer(),
                 FilledButton(
@@ -275,9 +276,9 @@ class _ElevateRangeDialogState extends State<_ElevateRangeDialog> {
                           );
                         },
                   style: FilledButton.styleFrom(
-                    backgroundColor: PesaColors.forest,
-                    foregroundColor: PesaColors.gold,
-                    disabledBackgroundColor: PesaColors.creamDeep,
+                    backgroundColor: PesaColors.lime,
+                    foregroundColor: PesaColors.voidBg,
+                    disabledBackgroundColor: PesaColors.surface2,
                     shape: RoundedRectangleBorder(
                       borderRadius: BorderRadius.circular(14),
                     ),
@@ -285,7 +286,9 @@ class _ElevateRangeDialogState extends State<_ElevateRangeDialog> {
                         horizontal: 22, vertical: 12),
                   ),
                   child: Text('Apply',
-                      style: elevateSans(weight: FontWeight.w800)),
+                      style: elevateBody(
+                          weight: FontWeight.w800,
+                          color: PesaColors.onCta)),
                 ),
               ],
             ),
@@ -320,11 +323,11 @@ class _ElevateRangeDialogState extends State<_ElevateRangeDialog> {
 
     Color? band;
     if (inRange && !isEdge) {
-      band = PesaColors.creamDeep;
+      band = PesaColors.lime.withValues(alpha: 0.18);
     } else if (inRange && isStart && !single) {
-      band = PesaColors.creamDeep;
+      band = PesaColors.lime.withValues(alpha: 0.18);
     } else if (inRange && isEnd && !single) {
-      band = PesaColors.creamDeep;
+      band = PesaColors.lime.withValues(alpha: 0.18);
     }
 
     BorderRadius? bandRadius;
@@ -374,16 +377,14 @@ class _ElevateRangeDialogState extends State<_ElevateRangeDialog> {
             height: isEdge ? 38 : 34,
             decoration: BoxDecoration(
               shape: BoxShape.circle,
-              color: isEdge
-                  ? PesaColors.forest
-                  : (inRange ? Colors.transparent : Colors.transparent),
+              color: isEdge ? PesaColors.lime : Colors.transparent,
               border: isEdge
-                  ? Border.all(color: PesaColors.gold, width: 2.5)
+                  ? Border.all(color: PesaColors.lime, width: 2)
                   : null,
               boxShadow: isEdge
                   ? [
                       BoxShadow(
-                        color: PesaColors.forest.withValues(alpha: 0.28),
+                        color: PesaColors.lime.withValues(alpha: 0.28),
                         blurRadius: 8,
                         offset: const Offset(0, 3),
                       ),
@@ -393,14 +394,14 @@ class _ElevateRangeDialogState extends State<_ElevateRangeDialog> {
             alignment: Alignment.center,
             child: Text(
               '$dayNum',
-              style: elevateSans(
+              style: elevateBody(
                 size: 14,
                 weight: isEdge || inRange ? FontWeight.w800 : FontWeight.w600,
                 color: !enabled
-                    ? PesaColors.muted.withValues(alpha: 0.35)
+                    ? PesaColors.textMuted.withValues(alpha: 0.35)
                     : (isEdge
-                        ? Colors.white
-                        : (inRange ? PesaColors.forest : PesaColors.ink)),
+                        ? PesaColors.voidBg
+                        : (inRange ? PesaColors.lime : PesaColors.text)),
               ),
             ),
           ),
@@ -411,7 +412,7 @@ class _ElevateRangeDialogState extends State<_ElevateRangeDialog> {
                 width: 14,
                 height: 4,
                 decoration: BoxDecoration(
-                  color: PesaColors.gold,
+                  color: PesaColors.voidBg.withValues(alpha: 0.35),
                   borderRadius: BorderRadius.circular(4),
                 ),
               ),

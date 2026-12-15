@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -10,31 +12,61 @@ import 'parser.dart';
 import 'party_memory.dart';
 import 'pin_page.dart';
 import 'range_picker.dart';
+import 'simulation.dart';
 import 'splash.dart';
 import 'sync.dart';
 import 'theme.dart';
+import 'updater.dart';
 
 const _sms = MethodChannel('pesa/sms');
 const _events = MethodChannel('pesa/events');
 
 final GlobalKey<AppGateState> appGateKey = GlobalKey<AppGateState>();
+final GlobalKey<_ElevateAppState> elevateAppKey = GlobalKey<_ElevateAppState>();
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await initNotifications();
   final store = await Store.open();
-  runApp(ElevateApp(store));
+  await prepareSimulation(store);
+  // Native default is dark until a saved preference says otherwise.
+  final saved = await store.get('theme_mode');
+  final dark = saved != 'light';
+  PesaColors.useDark(dark);
+  applySystemOverlay(dark);
+  runApp(ElevateApp(store, key: elevateAppKey, startDark: dark));
 }
 
 class ElevateApp extends StatefulWidget {
   final Store store;
-  const ElevateApp(this.store, {super.key});
+  final bool startDark;
+  const ElevateApp(this.store, {super.key, this.startDark = true});
   @override
   State<ElevateApp> createState() => _ElevateAppState();
 }
 
 class _ElevateAppState extends State<ElevateApp> {
   bool _ready = false;
+  late bool _dark;
+
+  @override
+  void initState() {
+    super.initState();
+    _dark = widget.startDark;
+  }
+
+  bool get isDark => _dark;
+
+  Future<void> setDark(bool dark) async {
+    if (_dark == dark) return;
+    PesaColors.useDark(dark);
+    applySystemOverlay(dark);
+    await widget.store.set('theme_mode', dark ? 'dark' : 'light');
+    if (!mounted) return;
+    setState(() => _dark = dark);
+  }
+
+  Future<void> toggleTheme() => setDark(!_dark);
 
   @override
   Widget build(BuildContext context) {
@@ -42,8 +74,9 @@ class _ElevateAppState extends State<ElevateApp> {
       title: 'Elevate',
       locale: const Locale('en'),
       supportedLocales: const [Locale('en')],
-      theme: buildPesaTheme(),
-      themeMode: ThemeMode.light,
+      theme: buildPesaTheme(dark: false),
+      darkTheme: buildPesaTheme(dark: true),
+      themeMode: _dark ? ThemeMode.dark : ThemeMode.light,
       debugShowCheckedModeBanner: false,
       home: _ready
           ? AppGate(
@@ -73,6 +106,8 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
   bool _busy = false;
   String _query = '';
   String? _expandedCategory;
+  /// Activity filter: all | needs | in | out
+  String _activityFilter = 'all';
 
   Store get store => widget.store;
   List<String> get _cats => categoriesWith(_customCats);
@@ -94,17 +129,21 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     await _load();
     await store.applyRememberedToPending();
     await _load();
-    try {
-      await _sms.invokeMethod<void>('ensurePermissions');
-      final action = await _sms.invokeMethod<String>('consumeLaunchAction');
-      await _import(
-        forceClassify: action == 'classify',
-        quiet: true,
-      );
-    } catch (_) {
-      await _import(quiet: true);
+    if (!simulationMode) {
+      try {
+        await _sms.invokeMethod<void>('ensurePermissions');
+        final action = await _sms.invokeMethod<String>('consumeLaunchAction');
+        await _import(
+          forceClassify: action == 'classify',
+          quiet: true,
+        );
+      } catch (_) {
+        await _import(quiet: true);
+      }
+      await syncWhenOnline(store);
+      // Quiet background check — only prompts when a newer build exists.
+      unawaited(_checkForAppUpdate(quiet: true));
     }
-    await syncWhenOnline(store);
   }
 
   @override
@@ -242,21 +281,22 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     final action = await showDialog<String>(
       context: context,
       builder: (c) => AlertDialog(
-        title: Text('Remove from $purpose', style: elevateSerif(size: 18)),
+        backgroundColor: PesaColors.surface,
+        title: Text('Remove from $purpose', style: elevateTitle(size: 18)),
         content: Text(
           '${t.party}\n${ksh(t.amount + t.fee)}\n\n'
           'Move this payment to another purpose, or leave it unallocated.',
-          style: elevateSans(size: 14, color: PesaColors.ink, height: 1.35),
+          style: elevateBody(color: PesaColors.textMuted),
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(c),
-            child: const Text('Cancel'),
+            child: Text('Cancel', style: elevateBody(color: PesaColors.textMuted)),
           ),
           TextButton(
             onPressed: () => Navigator.pop(c, 'unassign'),
             child: Text('Unallocate',
-                style: elevateSans(color: PesaColors.rust, weight: FontWeight.w700)),
+                style: elevateBody(color: PesaColors.coral, weight: FontWeight.w700)),
           ),
           FilledButton(
             onPressed: () => Navigator.pop(c, 'move'),
@@ -328,28 +368,32 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
       context: context,
       barrierDismissible: true,
       builder: (c) => AlertDialog(
-        title: Text(remaining > 1
-            ? 'Classify ($remaining left)'
-            : 'Classify transaction'),
+        backgroundColor: PesaColors.surface,
+        title: Text(
+          remaining > 1
+              ? 'Classify ($remaining left)'
+              : 'Classify transaction',
+          style: elevateTitle(size: 18),
+        ),
         content: SizedBox(
           width: 360,
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text(t.party, style: const TextStyle(fontWeight: FontWeight.w700, color: PesaColors.ink)),
+              Text(t.party, style: elevateTitle(size: 16)),
               const SizedBox(height: 4),
               Text(
                 '${ksh(t.amount)} · ${t.time.day}/${t.time.month}/${t.time.year}',
-                style: const TextStyle(color: PesaColors.muted),
+                style: elevateBody(size: 13, color: PesaColors.textMuted),
               ),
               const SizedBox(height: 8),
               Text('Suggested: ${t.category}',
-                  style: const TextStyle(color: PesaColors.tealDeep)),
+                  style: elevateBody(size: 13, color: PesaColors.emerald)),
               const SizedBox(height: 6),
               Text(
                 'This purpose is remembered for this account next time.',
-                style: elevateSans(size: 12, color: PesaColors.muted),
+                style: elevateBody(size: 12, color: PesaColors.textMuted),
               ),
               const SizedBox(height: 16),
               Wrap(
@@ -360,6 +404,15 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
                     ChoiceChip(
                       label: Text(name == otherCategory ? 'Other · new' : name),
                       selected: name == t.category,
+                      selectedColor: PesaColors.lime.withValues(alpha: 0.35),
+                      backgroundColor: PesaColors.surface2,
+                      labelStyle: elevateBody(
+                        size: 13,
+                        color: name == t.category
+                            ? PesaColors.lime
+                            : PesaColors.text,
+                      ),
+                      side: BorderSide(color: PesaColors.line),
                       onSelected: (_) =>
                           Navigator.pop(c, (category: name, skipAll: false)),
                     ),
@@ -371,11 +424,12 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(c, (category: null, skipAll: true)),
-            child: const Text('Skip all'),
+            child: Text('Skip all',
+                style: elevateBody(color: PesaColors.textMuted)),
           ),
           TextButton(
             onPressed: () => Navigator.pop(c, (category: null, skipAll: false)),
-            child: const Text('Skip'),
+            child: Text('Skip', style: elevateBody(color: PesaColors.textMuted)),
           ),
           FilledButton(
             onPressed: () =>
@@ -406,7 +460,8 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     return showDialog<List<String>>(
       context: context,
       builder: (c) => AlertDialog(
-        title: Text(title),
+        backgroundColor: PesaColors.surface,
+        title: Text(title, style: elevateTitle(size: 18)),
         content: SingleChildScrollView(
           child: Column(mainAxisSize: MainAxisSize.min, children: [
             for (final e in inputs.entries)
@@ -415,9 +470,24 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
                 child: TextField(
                   controller: e.value,
                   autofocus: e.key.startsWith('Name'),
+                  style: elevateBody(),
                   decoration: InputDecoration(
                     labelText: e.key,
-                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+                    labelStyle: elevateBody(color: PesaColors.textMuted),
+                    filled: true,
+                    fillColor: PesaColors.surface2,
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(12),
+                      borderSide: BorderSide(color: PesaColors.line),
+                    ),
+                    enabledBorder: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(12),
+                      borderSide: BorderSide(color: PesaColors.line),
+                    ),
+                    focusedBorder: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(12),
+                      borderSide: BorderSide(color: PesaColors.brand),
+                    ),
                   ),
                   obscureText: e.key == 'Token',
                   keyboardType: e.key.contains('Ksh') || e.key.contains('Amount')
@@ -428,7 +498,11 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
           ]),
         ),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(c), child: const Text('Cancel')),
+          TextButton(
+            onPressed: () => Navigator.pop(c),
+            child: Text('Cancel',
+                style: elevateBody(color: PesaColors.textMuted)),
+          ),
           FilledButton(
             onPressed: () =>
                 Navigator.pop(c, [for (final i in inputs.values) i.text.trim()]),
@@ -443,31 +517,28 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     final choice = await showModalBottomSheet<String>(
       context: context,
       showDragHandle: true,
-      backgroundColor: Colors.white,
+      backgroundColor: PesaColors.surface,
       builder: (c) => ListView(
         children: [
-          const Padding(
-            padding: EdgeInsets.fromLTRB(20, 4, 20, 8),
-            child: Text('Choose purpose',
-                style: TextStyle(
-                    fontWeight: FontWeight.w800,
-                    fontSize: 18,
-                    color: PesaColors.ink)),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(20, 4, 20, 8),
+            child: Text('Choose purpose', style: elevateTitle(size: 18)),
           ),
           for (final name in _cats)
             ListTile(
               title: Text(
                 name == otherCategory ? 'Other — create new purpose' : name,
-                style: TextStyle(
-                  color: PesaColors.ink,
-                  fontWeight:
-                      name == otherCategory ? FontWeight.w700 : FontWeight.w500,
+                style: elevateBody(
+                  weight: name == otherCategory
+                      ? FontWeight.w700
+                      : FontWeight.w500,
                 ),
               ),
               trailing: name == selected
-                  ? const Icon(Icons.check, color: PesaColors.teal)
+                  ? Icon(Icons.check, color: PesaColors.brand)
                   : (name == otherCategory
-                      ? const Icon(Icons.add_circle_outline, color: PesaColors.teal)
+                      ? Icon(Icons.add_circle_outline,
+                          color: PesaColors.brand)
                       : null),
               onTap: () => Navigator.pop(c, name),
             ),
@@ -478,60 +549,183 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     return _resolveCategoryChoice(choice);
   }
 
-  Future<void> _settings() async {
-    final email = await store.get('email') ?? '—';
-    final url = await store.get('url') ?? '—';
-    if (!mounted) return;
-    await showDialog<void>(
-      context: context,
-      builder: (c) => AlertDialog(
-        title: Text('Account', style: elevateSerif(size: 20)),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(email, style: elevateSans(weight: FontWeight.w700)),
-            const SizedBox(height: 4),
-            Text(url, style: elevateSans(size: 12, color: PesaColors.muted)),
-            const SizedBox(height: 12),
-            Text(
-              'Your opening PIN stays on this phone and works offline. '
-              'Sync runs when you are online.',
-              style: elevateSans(size: 12, color: PesaColors.muted, height: 1.35),
+  Future<void> _checkForAppUpdate({bool quiet = false}) async {
+    try {
+      final check = await checkForUpdate(store);
+      if (!mounted) return;
+      if (!check.updateAvailable || check.latest == null) {
+        if (!quiet) {
+          _say('You’re on ${check.current.version} (${check.current.buildNumber}) — up to date.');
+        }
+        return;
+      }
+      final latest = check.latest!;
+      final go = await showDialog<bool>(
+        context: context,
+        builder: (c) => AlertDialog(
+          backgroundColor: PesaColors.surface,
+          title: Text('Update available', style: elevateTitle(size: 18)),
+          content: Text(
+            'Elevate ${latest.version} is ready'
+            '${latest.notes == null || latest.notes!.isEmpty ? '.' : ':\n\n${latest.notes}'}'
+            '\n\nCurrent: ${check.current.version} (${check.current.buildNumber})',
+            style: elevateBody(color: PesaColors.textMuted),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(c, false),
+              child: Text('Later',
+                  style: elevateBody(color: PesaColors.textMuted)),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(c, true),
+              child: const Text('Download'),
             ),
           ],
         ),
-        actions: [
-          TextButton(
-            onPressed: () async {
-              Navigator.pop(c);
-              await Navigator.of(context).push(
-                MaterialPageRoute(
-                  builder: (_) => SetPinPage(
-                    store: store,
-                    onDone: () {
-                      Navigator.of(context).pop();
-                      _say('PIN updated');
-                    },
-                  ),
-                ),
-              );
-            },
-            child: const Text('Change PIN'),
-          ),
-          TextButton(
-            onPressed: () async {
-              Navigator.pop(c);
-              await appGateKey.currentState?.signOut();
-            },
-            child: Text('Sign out', style: elevateSans(color: PesaColors.rust)),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(c),
-            child: const Text('Close'),
-          ),
-        ],
+      );
+      if (go != true || !mounted) return;
+      await _downloadAndInstall(latest);
+    } catch (e) {
+      if (!quiet) _say('Update check failed: $e');
+    }
+  }
+
+  Future<void> _downloadAndInstall(AppRelease release) async {
+    final messenger = ScaffoldMessenger.of(context);
+    messenger.hideCurrentSnackBar();
+    messenger.showSnackBar(
+      SnackBar(
+        duration: const Duration(minutes: 5),
+        content: Text('Downloading Elevate ${release.version}…'),
       ),
+    );
+    try {
+      final file = await downloadRelease(release);
+      messenger.hideCurrentSnackBar();
+      if (!mounted) return;
+      final install = await showDialog<bool>(
+        context: context,
+        builder: (c) => AlertDialog(
+          backgroundColor: PesaColors.surface,
+          title: Text('Install update', style: elevateTitle(size: 18)),
+          content: Text(
+            'Elevate ${release.version} downloaded. Android will ask you to confirm installing over the current app.',
+            style: elevateBody(color: PesaColors.textMuted),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(c, false),
+              child: Text('Cancel',
+                  style: elevateBody(color: PesaColors.textMuted)),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(c, true),
+              child: const Text('Install'),
+            ),
+          ],
+        ),
+      );
+      if (install == true) await installApkFile(file);
+    } catch (e) {
+      messenger.hideCurrentSnackBar();
+      _say(e.toString().replaceFirst('Exception: ', ''));
+    }
+  }
+
+  Future<void> _settings() async {
+    final email = await store.get('email') ?? '—';
+    final url = await store.get('url') ?? '—';
+    final info = await currentPackageInfo();
+    if (!mounted) return;
+    await showDialog<void>(
+      context: context,
+      builder: (c) {
+        final dark = elevateAppKey.currentState?.isDark ?? PesaColors.isDark;
+        return AlertDialog(
+          backgroundColor: PesaColors.surface,
+          title: Text('Account', style: elevateTitle(size: 20)),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(email, style: elevateBody(weight: FontWeight.w700)),
+              const SizedBox(height: 4),
+              Text(url,
+                  style: elevateBody(size: 12, color: PesaColors.textMuted)),
+              const SizedBox(height: 8),
+              Text(
+                'App ${info.version} (${info.buildNumber})',
+                style: elevateBody(size: 12, color: PesaColors.textMuted),
+              ),
+              const SizedBox(height: 12),
+              Text(
+                'Your opening PIN stays on this phone and works offline. '
+                'Sync runs when you are online.',
+                style: elevateBody(size: 12, color: PesaColors.textMuted),
+              ),
+              const SizedBox(height: 16),
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: Text('Dark mode',
+                    style: elevateBody(weight: FontWeight.w700)),
+                subtitle: Text(
+                  dark ? 'On — native look' : 'Off — light glass',
+                  style: elevateBody(size: 12, color: PesaColors.textMuted),
+                ),
+                value: dark,
+                activeThumbColor: PesaColors.onCta,
+                activeTrackColor: PesaColors.cta,
+                onChanged: (v) async {
+                  await elevateAppKey.currentState?.setDark(v);
+                  if (c.mounted) Navigator.pop(c);
+                  if (mounted) setState(() {});
+                },
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () async {
+                Navigator.pop(c);
+                await _checkForAppUpdate(quiet: false);
+              },
+              child: Text('Check for updates',
+                  style: elevateBody(color: PesaColors.brand)),
+            ),
+            TextButton(
+              onPressed: () async {
+                Navigator.pop(c);
+                await Navigator.of(context).push(
+                  MaterialPageRoute(
+                    builder: (_) => SetPinPage(
+                      store: store,
+                      onDone: () {
+                        Navigator.of(context).pop();
+                        _say('PIN updated');
+                      },
+                    ),
+                  ),
+                );
+              },
+              child: Text('Change PIN',
+                  style: elevateBody(color: PesaColors.brand)),
+            ),
+            TextButton(
+              onPressed: () async {
+                Navigator.pop(c);
+                await appGateKey.currentState?.signOut();
+              },
+              child: Text('Sign out',
+                  style: elevateBody(color: PesaColors.coral)),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(c),
+              child: const Text('Close'),
+            ),
+          ],
+        );
+      },
     );
   }
 
@@ -610,19 +804,38 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     _load();
   }
 
-  // --- UI pieces (forest / cream / gold concept) ---------------------------
+
+  // --- UI pieces (light glass) ----------------------------------------------
 
   BoxDecoration get _softCard => BoxDecoration(
-        color: PesaColors.paper,
+        color: PesaColors.surface.withValues(alpha: PesaColors.isDark ? 0.95 : 0.55),
         borderRadius: BorderRadius.circular(22),
+        border: Border.all(
+          color: PesaColors.isDark
+              ? Colors.white.withValues(alpha: 0.08)
+              : Colors.white.withValues(alpha: 0.75),
+        ),
         boxShadow: [
           BoxShadow(
-            color: PesaColors.forest.withValues(alpha: 0.07),
-            blurRadius: 22,
+            color: (PesaColors.isDark ? Colors.black : PesaColors.forest)
+                .withValues(alpha: PesaColors.isDark ? 0.35 : 0.06),
+            blurRadius: 24,
             offset: const Offset(0, 10),
           ),
         ],
       );
+
+  Widget _glassCard({
+    required Widget child,
+    EdgeInsetsGeometry? padding,
+    EdgeInsetsGeometry? margin,
+  }) {
+    return GlassPanel(
+      margin: margin ?? const EdgeInsets.fromLTRB(16, 0, 16, 12),
+      padding: padding ?? const EdgeInsets.fromLTRB(16, 16, 16, 14),
+      child: child,
+    );
+  }
 
   Widget _roundAction({
     required IconData icon,
@@ -636,15 +849,18 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
         child: InkWell(
           onTap: onPressed,
           customBorder: const CircleBorder(),
-          child: Container(
-            width: 40,
-            height: 40,
-            decoration: BoxDecoration(
-              shape: BoxShape.circle,
-              border: Border.all(color: PesaColors.forest.withValues(alpha: 0.22)),
-              color: PesaColors.paper.withValues(alpha: 0.55),
+          child: GlassPanel(
+            borderRadius: BorderRadius.circular(20),
+            padding: EdgeInsets.zero,
+            margin: EdgeInsets.zero,
+            opacity: 0.55,
+            blur: 12,
+            shadows: const [],
+            child: SizedBox(
+              width: 40,
+              height: 40,
+              child: Icon(icon, size: 18, color: PesaColors.brand),
             ),
-            child: Icon(icon, size: 20, color: PesaColors.forest),
           ),
         ),
       ),
@@ -652,25 +868,39 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
   }
 
   Widget _periodChips() {
-    Widget chip(String label, PeriodPreset preset) {
+    Widget seg(String label, PeriodPreset preset, {IconData? icon}) {
       final selected = _span.preset == preset;
-      return Padding(
-        padding: const EdgeInsets.only(right: 8),
+      return Expanded(
         child: Material(
-          color: selected ? PesaColors.forest : PesaColors.creamDeep,
-          borderRadius: BorderRadius.circular(22),
+          color: selected ? PesaColors.chipSelected : Colors.transparent,
+          borderRadius: BorderRadius.circular(14),
           child: InkWell(
             onTap: () => _setPreset(preset),
-            borderRadius: BorderRadius.circular(22),
+            borderRadius: BorderRadius.circular(14),
             child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-              child: Text(
-                label,
-                style: elevateSans(
-                  size: 13,
-                  weight: FontWeight.w700,
-                  color: selected ? PesaColors.gold : PesaColors.ink,
-                ),
+              padding: const EdgeInsets.symmetric(vertical: 10),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  if (icon != null) ...[
+                    Icon(icon,
+                        size: 14,
+                        color: selected
+                            ? PesaColors.onChipSelected
+                            : PesaColors.textMuted),
+                    const SizedBox(width: 4),
+                  ],
+                  Text(
+                    label,
+                    style: elevateBody(
+                      size: 12,
+                      weight: FontWeight.w700,
+                      color: selected
+                          ? PesaColors.onChipSelected
+                          : PesaColors.textMuted,
+                    ),
+                  ),
+                ],
               ),
             ),
           ),
@@ -678,107 +908,233 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
       );
     }
 
-    return SingleChildScrollView(
-      scrollDirection: Axis.horizontal,
-      padding: const EdgeInsets.fromLTRB(20, 10, 20, 6),
+    return GlassPanel(
+      margin: const EdgeInsets.fromLTRB(16, 8, 16, 10),
+      padding: const EdgeInsets.all(4),
+      borderRadius: BorderRadius.circular(18),
+      opacity: 0.5,
       child: Row(children: [
-        chip('Today', PeriodPreset.today),
-        chip('Week', PeriodPreset.week),
-        chip('Month', PeriodPreset.month),
-        chip(
-          _span.preset == PeriodPreset.custom ? _span.label : 'Custom',
+        seg('Today', PeriodPreset.today),
+        seg('Week', PeriodPreset.week),
+        seg('Month', PeriodPreset.month),
+        seg(
+          'Custom',
           PeriodPreset.custom,
+          icon: Icons.calendar_today_outlined,
         ),
       ]),
     );
   }
 
-  Widget _hero(Insights r) {
-    return Container(
-      margin: const EdgeInsets.fromLTRB(20, 6, 20, 16),
-      padding: const EdgeInsets.fromLTRB(22, 20, 22, 20),
-      decoration: BoxDecoration(
-        color: PesaColors.forest,
-        borderRadius: BorderRadius.circular(28),
-        boxShadow: [
-          BoxShadow(
-            color: PesaColors.forest.withValues(alpha: 0.35),
-            blurRadius: 28,
-            offset: const Offset(0, 14),
-          ),
-        ],
-      ),
-      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Align(
-          alignment: Alignment.topRight,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.end,
-            children: [
-              Text(
-                _span.label.toUpperCase(),
-                style: elevateSans(
-                  size: 11,
-                  weight: FontWeight.w700,
-                  color: PesaColors.gold,
-                  letterSpacing: 1.5,
+  Widget _delta(int pct, {bool invert = false}) {
+    if (pct == 0) {
+      return Text('—', style: elevateBody(size: 11, color: PesaColors.textMuted));
+    }
+    final up = pct > 0;
+    final good = invert ? !up : up;
+    final color = good ? PesaColors.emerald : PesaColors.coral;
+    return Text(
+      '${up ? '▲' : '▼'} ${pct.abs()}%',
+      style: elevateBody(size: 11, weight: FontWeight.w700, color: color),
+    );
+  }
+
+  Widget _bentoTile({
+    required String label,
+    required String value,
+    required Color accent,
+    required IconData icon,
+    required Widget delta,
+  }) {
+    return Expanded(
+      child: GlassPanel(
+        margin: EdgeInsets.zero,
+        padding: const EdgeInsets.fromLTRB(12, 12, 12, 12),
+        borderRadius: BorderRadius.circular(18),
+        opacity: 0.58,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(children: [
+              Container(
+                width: 22,
+                height: 22,
+                decoration: BoxDecoration(
+                  color: accent.withValues(alpha: 0.14),
+                  borderRadius: BorderRadius.circular(7),
                 ),
+                child: Icon(icon, size: 13, color: accent),
               ),
-              const SizedBox(height: 2),
-              const GoldUnderline(width: 56),
-            ],
-          ),
+              const SizedBox(width: 6),
+              Text(label, style: elevateLabel(color: PesaColors.textMuted)),
+            ]),
+            const SizedBox(height: 10),
+            Text(value, style: elevateTitle(size: 15)),
+            const SizedBox(height: 4),
+            delta,
+          ],
         ),
-        const SizedBox(height: 8),
-        Text(
-          r.latestBalance == null ? '—' : ksh(r.latestBalance!),
-          style: elevateSans(
-            size: 40,
-            weight: FontWeight.w800,
-            color: Colors.white,
-            letterSpacing: -1,
-            height: 1.05,
-          ),
-        ),
-        const SizedBox(height: 6),
-        Text(
-          'Available on M-PESA',
-          style: elevateSans(
-            size: 13,
-            color: Colors.white.withValues(alpha: 0.82),
-          ),
-        ),
-        const SizedBox(height: 22),
-        Row(children: [
-          Expanded(
-            child: _heroStat(Icons.south_west_rounded, 'In', ksh(r.income)),
-          ),
-          Expanded(
-            child: _heroStat(Icons.north_east_rounded, 'Out', ksh(r.spent)),
-          ),
-          Expanded(
-            child: _heroStat(Icons.balance_rounded, 'Net', ksh(r.net)),
-          ),
-        ]),
-      ]),
+      ),
     );
   }
 
-  Widget _heroStat(IconData icon, String label, String value) => Column(
+  Widget _cashFlowChart(Insights r) {
+    final days = r.byDay;
+    if (days.isEmpty) return const SizedBox.shrink();
+    final maxV = days
+        .map((d) => d.income > d.spent ? d.income : d.spent)
+        .fold<int>(1, (a, b) => a > b ? a : b);
+    final showLabels = days.length <= 14;
+    return _glassCard(
+      padding: const EdgeInsets.fromLTRB(14, 14, 14, 12),
+      child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(children: [
-            Icon(icon, size: 14, color: PesaColors.goldSoft),
+            Text('Cash flow', style: elevateTitle(size: 15)),
+            const Spacer(),
+            Container(
+              width: 8,
+              height: 8,
+              decoration: BoxDecoration(
+              color: PesaColors.emerald, shape: BoxShape.circle),
+            ),
             const SizedBox(width: 4),
-            Text(label,
-                style: elevateSans(
-                    size: 12, weight: FontWeight.w600, color: PesaColors.goldSoft)),
+            Text('In', style: elevateBody(size: 11, color: PesaColors.textMuted)),
+            const SizedBox(width: 10),
+            Container(
+              width: 8,
+              height: 8,
+              decoration: BoxDecoration(
+              color: PesaColors.coral, shape: BoxShape.circle),
+            ),
+            const SizedBox(width: 4),
+            Text('Out',
+                style: elevateBody(size: 11, color: PesaColors.textMuted)),
           ]),
-          const SizedBox(height: 5),
-          Text(value,
-              style: elevateSans(
-                  size: 15, weight: FontWeight.w800, color: Colors.white)),
+          const SizedBox(height: 14),
+          SizedBox(
+            height: 96,
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.end,
+              children: [
+                for (final d in days)
+                  Expanded(
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 1.5),
+                      child: Column(
+                        mainAxisAlignment: MainAxisAlignment.end,
+                        children: [
+                          Expanded(
+                            child: Row(
+                              crossAxisAlignment: CrossAxisAlignment.end,
+                              children: [
+                                Expanded(
+                                  child: FractionallySizedBox(
+                                    heightFactor:
+                                        (d.income / maxV).clamp(0.02, 1.0),
+                                    alignment: Alignment.bottomCenter,
+                                    child: Container(
+                                      decoration: BoxDecoration(
+                                        color: PesaColors.emerald
+                                            .withValues(alpha: 0.85),
+                                        borderRadius: BorderRadius.circular(3),
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(width: 1),
+                                Expanded(
+                                  child: FractionallySizedBox(
+                                    heightFactor:
+                                        (d.spent / maxV).clamp(0.02, 1.0),
+                                    alignment: Alignment.bottomCenter,
+                                    child: Container(
+                                      decoration: BoxDecoration(
+                                        color: PesaColors.coral
+                                            .withValues(alpha: 0.85),
+                                        borderRadius: BorderRadius.circular(3),
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          if (showLabels) ...[
+                            const SizedBox(height: 4),
+                            Text(
+                              'MTWTFSS'[d.day.weekday - 1],
+                              style: elevateBody(
+                                  size: 9, color: PesaColors.textMuted),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
         ],
-      );
+      ),
+    );
+  }
+
+  Widget _needsPurposeBanner(int count) {
+    if (count <= 0) return const SizedBox.shrink();
+    final sample = _txs.where((t) => t.needsReview).take(2).map((t) => t.party);
+    final names = sample.join(', ');
+    final more = count > 2 ? ' +${count - 2}' : '';
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(20, 0, 20, 14),
+      child: Material(
+        color: Colors.transparent,
+        child: InkWell(
+          borderRadius: BorderRadius.circular(14),
+          onTap: () async {
+            final pending = await store.pendingReview();
+            if (pending.isNotEmpty && mounted) {
+              await _classifyQueue(pending);
+            }
+          },
+          child: Row(
+            children: [
+              Container(
+                width: 7,
+                height: 7,
+                decoration: BoxDecoration(
+              color: PesaColors.amber,
+                  shape: BoxShape.circle,
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  count == 1
+                      ? '1 payment still needs a purpose'
+                      : '$count untagged · $names$more',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: elevateBody(size: 13, color: PesaColors.textMuted),
+                ),
+              ),
+              Text(
+                'Sort',
+                style: elevateBody(
+                  size: 13,
+                  weight: FontWeight.w700,
+                  color: PesaColors.brand,
+                ),
+              ),
+              Icon(Icons.chevron_right_rounded,
+                  size: 18, color: PesaColors.brand),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
 
   Widget _sectionTitle(String title, {String? subtitle, Widget? trailing}) {
     return Row(
@@ -788,13 +1144,11 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text(title, style: elevateSerif(size: 22)),
-              const SizedBox(height: 4),
-              const GoldUnderline(width: 44),
+              Text(title, style: elevateTitle(size: 17)),
               if (subtitle != null) ...[
-                const SizedBox(height: 8),
+                const SizedBox(height: 4),
                 Text(subtitle,
-                    style: elevateSans(size: 12, color: PesaColors.muted)),
+                    style: elevateBody(size: 12, color: PesaColors.textMuted)),
               ],
             ],
           ),
@@ -811,13 +1165,11 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     EdgeInsetsGeometry? margin,
     Widget? trailing,
   }) {
-    return Container(
-      margin: margin ?? const EdgeInsets.fromLTRB(20, 0, 20, 14),
-      padding: const EdgeInsets.fromLTRB(18, 18, 18, 16),
-      decoration: _softCard,
+    return _glassCard(
+      margin: margin ?? const EdgeInsets.fromLTRB(16, 0, 16, 12),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         _sectionTitle(title, subtitle: subtitle, trailing: trailing),
-        const SizedBox(height: 16),
+        const SizedBox(height: 14),
         child,
       ]),
     );
@@ -825,48 +1177,31 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
 
   Widget _compareCard(Insights r) {
     Widget row(String label, int current, int previous, int pct) {
-      final flat = previous == 0;
-      final up = pct > 0;
       final barMax = [current, previous, 1].reduce((a, b) => a > b ? a : b);
       return Padding(
-        padding: const EdgeInsets.only(bottom: 14),
+        padding: const EdgeInsets.only(bottom: 12),
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Row(children: [
             Expanded(
               child: Text(label,
-                  style: elevateSans(weight: FontWeight.w700, color: PesaColors.ink)),
+                  style: elevateBody(weight: FontWeight.w600)),
             ),
-            Text(ksh(current),
-                style: elevateSans(weight: FontWeight.w800, color: PesaColors.ink)),
-            const SizedBox(width: 8),
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
-              decoration: BoxDecoration(
-                color: flat
-                    ? PesaColors.goldSoft
-                    : (up ? const Color(0xFFE8D0C6) : PesaColors.goldSoft),
-                borderRadius: BorderRadius.circular(20),
-              ),
-              child: Text(
-                flat ? 'vs prev' : '${up ? '+' : ''}$pct%',
-                style: elevateSans(
-                  size: 12,
-                  weight: FontWeight.w800,
-                  color: flat
-                      ? PesaColors.forest
-                      : (up ? PesaColors.rust : PesaColors.forest),
-                ),
-              ),
-            ),
+            _delta(pct, invert: label.contains('out')),
           ]),
+          const SizedBox(height: 6),
+          Text('${_span.label}  ${ksh(current)}',
+              style: elevateBody(size: 12, color: PesaColors.textMuted)),
+          const SizedBox(height: 2),
+          Text('Previous  ${ksh(previous)}',
+              style: elevateBody(size: 12, color: PesaColors.textMuted)),
           const SizedBox(height: 8),
           ClipRRect(
-            borderRadius: BorderRadius.circular(8),
+            borderRadius: BorderRadius.circular(6),
             child: LinearProgressIndicator(
               value: (current / barMax).clamp(0.0, 1.0),
-              minHeight: 7,
-              backgroundColor: PesaColors.creamDeep,
-              color: PesaColors.forest,
+              minHeight: 6,
+              backgroundColor: PesaColors.surface2,
+              color: PesaColors.lime,
             ),
           ),
         ]),
@@ -875,7 +1210,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
 
     return _sectionCard(
       title: 'Comparison',
-      subtitle: 'Against the previous ${_span.label.toLowerCase()}',
+      subtitle: 'vs previous ${_span.label.toLowerCase()}',
       child: Column(children: [
         row('Money in', r.income, r.previousIncome, r.incomeChangePct),
         row('Money out', r.spent, r.previousSpent, r.spendChangePct),
@@ -906,55 +1241,64 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     final value = (used / max).clamp(0.0, 1.0);
     final over = budget != null && used > budget;
     final barColor = over
-        ? PesaColors.rust
-        : (index % 2 == 0 ? PesaColors.forest : PesaColors.gold);
+        ? PesaColors.coral
+        : (budget != null && value >= 0.8 ? PesaColors.amber : purposeColor(name));
     return Padding(
-      padding: const EdgeInsets.only(bottom: 14),
+      padding: const EdgeInsets.only(bottom: 12),
       child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Container(
-            width: 38,
-            height: 38,
-            margin: const EdgeInsets.only(right: 12, top: 2),
+            width: 36,
+            height: 36,
+            margin: const EdgeInsets.only(right: 10),
             decoration: BoxDecoration(
-              shape: BoxShape.circle,
-              color: PesaColors.cream,
-              border: Border.all(color: PesaColors.creamDeep),
+              color: purposeColor(name).withValues(alpha: 0.18),
+              borderRadius: BorderRadius.circular(12),
             ),
-            child: Icon(_categoryIcon(name), size: 18, color: PesaColors.forest),
+            child: Icon(_categoryIcon(name),
+                size: 18, color: purposeColor(name)),
           ),
           Expanded(
-            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Row(children: [
-                Expanded(
-                  child: Text(name,
-                      style: elevateSans(
-                          weight: FontWeight.w700, color: PesaColors.ink)),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(children: [
+                  Expanded(
+                    child: Text(name,
+                        style: elevateBody(weight: FontWeight.w700)),
+                  ),
+                  Text(ksh(used),
+                      style: elevateBody(
+                          weight: FontWeight.w800,
+                          color: over ? PesaColors.coral : PesaColors.text)),
+                ]),
+                if (budget != null)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 2, bottom: 5),
+                    child: Text(
+                      over
+                          ? 'Over by ${ksh(used - budget)}'
+                          : '${(value * 100).round()}% of ${ksh(budget)}',
+                      style: elevateBody(
+                          size: 11,
+                          color: over
+                              ? PesaColors.coral
+                              : PesaColors.textMuted),
+                    ),
+                  )
+                else
+                  const SizedBox(height: 6),
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(6),
+                  child: LinearProgressIndicator(
+                    value: value,
+                    minHeight: 6,
+                    backgroundColor: PesaColors.surface2,
+                    color: barColor,
+                  ),
                 ),
-                Text(ksh(used),
-                    style: elevateSans(
-                        weight: FontWeight.w800,
-                        color: over ? PesaColors.rust : PesaColors.ink)),
-              ]),
-              if (budget != null)
-                Padding(
-                  padding: const EdgeInsets.only(top: 2, bottom: 6),
-                  child: Text('Budget ${ksh(budget)}',
-                      style: elevateSans(size: 12, color: PesaColors.muted)),
-                )
-              else
-                const SizedBox(height: 6),
-              ClipRRect(
-                borderRadius: BorderRadius.circular(8),
-                child: LinearProgressIndicator(
-                  value: value,
-                  minHeight: 8,
-                  backgroundColor: PesaColors.creamDeep,
-                  color: barColor,
-                ),
-              ),
-            ]),
+              ],
+            ),
           ),
         ],
       ),
@@ -972,177 +1316,394 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     List<MapEntry<String, int>> sorted(Map<String, int> m) =>
         m.entries.toList()..sort((a, b) => b.value.compareTo(a.value));
     final cats = sorted(r.byCategory);
+    final pendingCount = _txs.where((t) => t.needsReview).length;
+    final empty = r.income == 0 && r.spent == 0;
 
-    return ColoredBox(
-      color: PesaColors.cream,
-      child: ListView(padding: const EdgeInsets.only(bottom: 110), children: [
-        _periodChips(),
-        _hero(r),
-        // Sheet-style white block like the concept
-        Container(
-          margin: const EdgeInsets.fromLTRB(12, 0, 12, 0),
-          padding: const EdgeInsets.fromLTRB(8, 18, 8, 8),
-          decoration: BoxDecoration(
-            color: PesaColors.paper,
-            borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
-            boxShadow: [
-              BoxShadow(
-                color: PesaColors.forest.withValues(alpha: 0.06),
-                blurRadius: 20,
-                offset: const Offset(0, -4),
-              ),
-            ],
+    return MistBackground(
+      child: ListView(
+        padding: const EdgeInsets.only(bottom: 110),
+        children: [
+          _periodChips(),
+          _glassCard(
+            margin: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+            padding: const EdgeInsets.fromLTRB(18, 18, 18, 16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(children: [
+                  Text('M-Pesa balance', style: elevateLabel()),
+                  const Spacer(),
+                  Container(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                    decoration: BoxDecoration(
+                      color: PesaColors.emerald.withValues(alpha: 0.12),
+                      borderRadius: BorderRadius.circular(20),
+                    ),
+                    child: Text('Live',
+                        style: elevateBody(
+                            size: 10,
+                            weight: FontWeight.w700,
+                            color: PesaColors.emerald)),
+                  ),
+                ]),
+                const SizedBox(height: 8),
+                Text(
+                  r.latestBalance == null ? '—' : ksh(r.latestBalance!),
+                  style: elevateDisplay(size: 40),
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  'For ${_span.label.toLowerCase()}',
+                  style: elevateBody(size: 12, color: PesaColors.textMuted),
+                ),
+              ],
+            ),
           ),
-          child: Column(children: [
-            _compareCard(r),
-            if (r.advice.isNotEmpty)
-              _sectionCard(
-                title: 'Notes',
-                child: Column(children: [
-                  for (final a in r.advice)
-                    Padding(
-                      padding: const EdgeInsets.only(bottom: 10),
-                      child: Row(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          const Text('•  ',
-                              style: TextStyle(
-                                  color: PesaColors.gold,
-                                  fontWeight: FontWeight.w900)),
-                          Expanded(
-                            child: Text(a,
-                                style: elevateSans(
-                                    size: 14, color: PesaColors.ink, height: 1.4)),
-                          ),
-                        ],
+          _needsPurposeBanner(pendingCount),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+            child: Row(children: [
+              _bentoTile(
+                label: 'In',
+                value: ksh(r.income),
+                accent: PesaColors.emerald,
+                icon: Icons.south_west_rounded,
+                delta: _delta(r.incomeChangePct),
+              ),
+              const SizedBox(width: 8),
+              _bentoTile(
+                label: 'Out',
+                value: ksh(r.spent),
+                accent: PesaColors.coral,
+                icon: Icons.north_east_rounded,
+                delta: _delta(r.spendChangePct, invert: true),
+              ),
+              const SizedBox(width: 8),
+              _bentoTile(
+                label: 'Net',
+                value: ksh(r.net),
+                accent: r.net >= 0 ? PesaColors.limeDeep : PesaColors.coral,
+                icon: Icons.drag_handle_rounded,
+                delta: Text(
+                  r.net >= 0 ? '▲' : '▼',
+                  style: elevateBody(
+                    size: 11,
+                    weight: FontWeight.w700,
+                    color: r.net >= 0 ? PesaColors.emerald : PesaColors.coral,
+                  ),
+                ),
+              ),
+            ]),
+          ),
+          if (!empty) _cashFlowChart(r),
+          if (empty)
+            _glassCard(
+              padding: const EdgeInsets.symmetric(vertical: 36, horizontal: 20),
+              child: Column(children: [
+                Icon(Icons.show_chart_rounded,
+                    size: 36,
+                    color: PesaColors.textMuted.withValues(alpha: 0.5)),
+                const SizedBox(height: 12),
+                Text('Nothing yet', style: elevateTitle(size: 16)),
+                const SizedBox(height: 6),
+                Text(
+                  'New M-PESA payments will appear here as they arrive.',
+                  textAlign: TextAlign.center,
+                  style: elevateBody(size: 13, color: PesaColors.textMuted),
+                ),
+              ]),
+            ),
+          if (r.previousIncome > 0 || r.previousSpent > 0) _compareCard(r),
+          if (r.advice.isNotEmpty)
+            _sectionCard(
+              title: 'Notes',
+              trailing: Text('Insights',
+                  style: elevateBody(size: 12, color: PesaColors.onCta)),
+              child: Column(
+                children: [
+                  for (final a in r.advice.take(4))
+                    Container(
+                      width: double.infinity,
+                      margin: const EdgeInsets.only(bottom: 8),
+                      padding: const EdgeInsets.all(12),
+                      decoration: BoxDecoration(
+                        color: PesaColors.brand.withValues(alpha: 0.04),
+                        borderRadius: BorderRadius.circular(14),
                       ),
+                      child: Text(a, style: elevateBody(size: 13, height: 1.35)),
                     ),
-                ]),
+                ],
               ),
-            if (cats.isNotEmpty)
-              _sectionCard(
-                title: 'Where it goes',
-                subtitle: 'Tap Categories for the full breakdown',
-                child: Column(children: [
-                  for (var i = 0; i < cats.take(6).length; i++)
-                    _categoryBar(
-                      cats[i].key,
-                      cats[i].value,
-                      _budgets[cats[i].key],
-                      r.spent,
-                      index: i,
-                    ),
-                ]),
+            ),
+          if (cats.isNotEmpty)
+            _sectionCard(
+              title: 'Where it goes',
+              trailing: TextButton(
+                onPressed: () => setState(() => _tab = 2),
+                child: Text('See all',
+                    style: elevateBody(
+                        size: 12,
+                        weight: FontWeight.w700,
+                        color: PesaColors.onCta)),
               ),
-          ]),
-        ),
-      ]),
+              child: Column(children: [
+                for (var i = 0; i < cats.take(5).length; i++)
+                  _categoryBar(
+                    cats[i].key,
+                    cats[i].value,
+                    _budgets[cats[i].key],
+                    r.spent,
+                    index: i,
+                  ),
+              ]),
+            ),
+        ],
+      ),
     );
   }
 
   Widget _history() {
-    final items = filterTx(_txs, _span, query: _query);
-    return ColoredBox(
-      color: PesaColors.paperAlt,
-      child: Column(children: [
-        _periodChips(),
-        Padding(
-          padding: const EdgeInsets.fromLTRB(20, 6, 20, 10),
-          child: TextField(
-            onChanged: (v) => setState(() => _query = v),
-            style: const TextStyle(color: PesaColors.ink),
-            decoration: InputDecoration(
-              hintText: 'Search payee or purpose',
-              prefixIcon: const Icon(Icons.search, color: PesaColors.forest),
-              filled: true,
-              fillColor: PesaColors.paper,
-              border: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(16),
-                borderSide: BorderSide.none,
+    var items = filterTx(_txs, _span, query: _query);
+    items = switch (_activityFilter) {
+      'needs' => items.where((t) => t.needsReview).toList(),
+      'in' => items.where((t) => t.type == TxType.income).toList(),
+      'out' => items
+          .where((t) =>
+              t.type == TxType.expense || t.type == TxType.withdrawal)
+          .toList(),
+      _ => items,
+    };
+
+    // Group by day
+    final groups = <DateTime, List<Tx>>{};
+    for (final t in items) {
+      final d = DateTime(t.time.year, t.time.month, t.time.day);
+      groups.putIfAbsent(d, () => []).add(t);
+    }
+    final days = groups.keys.toList()..sort((a, b) => b.compareTo(a));
+
+    Widget filterChip(String id, String label) {
+      final selected = _activityFilter == id;
+      final amber = id == 'needs';
+      return Padding(
+        padding: const EdgeInsets.only(right: 8),
+        child: Material(
+          color: selected
+              ? (amber ? PesaColors.amber.withValues(alpha: 0.18) : PesaColors.lime)
+              : PesaColors.surface,
+          borderRadius: BorderRadius.circular(20),
+          child: InkWell(
+            onTap: () => setState(() => _activityFilter = id),
+            borderRadius: BorderRadius.circular(20),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              child: Text(
+                label,
+                style: elevateBody(
+                  size: 12,
+                  weight: FontWeight.w700,
+                  color: selected
+                      ? (amber ? PesaColors.amber : PesaColors.onChipSelected)
+                      : (amber ? PesaColors.amber : PesaColors.textMuted),
+                ),
               ),
             ),
           ),
         ),
+      );
+    }
+
+    String dayLabel(DateTime d) {
+      final now = DateTime.now();
+      final today = DateTime(now.year, now.month, now.day);
+      if (d == today) return 'Today';
+      if (d == today.subtract(const Duration(days: 1))) return 'Yesterday';
+      return '${d.day}/${d.month}/${d.year}';
+    }
+
+    int dayOut(List<Tx> list) => list.fold(0, (s, t) {
+          final spend = t.type == TxType.expense || t.type == TxType.withdrawal;
+          return s + (spend ? t.amount : 0) + t.fee;
+        });
+
+    return MistBackground(
+      child: Column(children: [
+        _periodChips(),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+          child: TextField(
+            onChanged: (v) => setState(() => _query = v),
+            style: elevateBody(weight: FontWeight.w600),
+            decoration: InputDecoration(
+              hintText: 'Search payee or purpose',
+              prefixIcon:
+                  Icon(Icons.search, color: PesaColors.textMuted),
+              filled: true,
+              fillColor: PesaColors.surface,
+            ),
+          ),
+        ),
+        SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+          child: Row(children: [
+            filterChip('all', 'All'),
+            filterChip(
+              'needs',
+              'Needs purpose · ${_txs.where((t) => t.needsReview).length}',
+            ),
+            filterChip('in', 'In'),
+            filterChip('out', 'Out'),
+          ]),
+        ),
         Expanded(
           child: items.isEmpty
-              ? const Center(
-                  child: Text('No transactions in this period',
-                      style: TextStyle(color: PesaColors.ink)))
-              : ListView.separated(
-                  padding: const EdgeInsets.fromLTRB(20, 0, 20, 110),
-                  itemCount: items.length,
-                  separatorBuilder: (_, __) => const SizedBox(height: 10),
-                  itemBuilder: (_, i) {
-                    final t = items[i];
-                    final sign = switch (t.type) {
-                      TxType.income => '+',
-                      TxType.transfer => '',
-                      _ => '-',
-                    };
-                    final color = switch (t.type) {
-                      TxType.income => PesaColors.tealDeep,
-                      TxType.transfer => PesaColors.muted,
-                      _ => PesaColors.ink,
-                    };
-                    return Material(
-                      color: Colors.white,
-                      elevation: 0,
-                      shadowColor: Colors.transparent,
-                      borderRadius: BorderRadius.circular(16),
-                      child: InkWell(
-                        borderRadius: BorderRadius.circular(16),
-                        onTap: () async {
-                          final category =
-                              await _pickCategory(selected: t.category);
-                          if (category == null) return;
-                          await store.setCategory(t, category);
-                          await _load();
-                        },
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(
-                              horizontal: 14, vertical: 12),
-                          decoration: _softCard.copyWith(
-                            borderRadius: BorderRadius.circular(16),
-                            boxShadow: [
-                              BoxShadow(
-                                color: PesaColors.ink.withValues(alpha: 0.04),
-                                blurRadius: 16,
-                                offset: const Offset(0, 6),
-                              ),
-                            ],
-                          ),
+              ? Center(
+                  child: Padding(
+                    padding: const EdgeInsets.all(28),
+                    child: Column(mainAxisSize: MainAxisSize.min, children: [
+                      Icon(Icons.receipt_long_outlined,
+                          size: 40,
+                          color: PesaColors.textMuted.withValues(alpha: 0.5)),
+                      const SizedBox(height: 12),
+                      Text('No transactions in this period',
+                          style: elevateTitle(size: 16)),
+                      const SizedBox(height: 8),
+                      Text(
+                        'Try a wider range, or fetch new M-PESA messages.',
+                        textAlign: TextAlign.center,
+                        style: elevateBody(
+                            size: 13, color: PesaColors.textMuted),
+                      ),
+                      const SizedBox(height: 18),
+                      FilledButton(
+                        onPressed: () => _import(),
+                        style: FilledButton.styleFrom(
+                          backgroundColor: PesaColors.cta,
+                          foregroundColor: PesaColors.onCta,
+                        ),
+                        child: Text('Fetch messages',
+                            style: elevateBody(
+                                weight: FontWeight.w800,
+                                color: PesaColors.onCta)),
+                      ),
+                    ]),
+                  ),
+                )
+              : ListView.builder(
+                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 110),
+                  itemCount: days.length,
+                  itemBuilder: (_, di) {
+                    final day = days[di];
+                    final list = groups[day]!;
+                    return Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(4, 10, 4, 8),
                           child: Row(children: [
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(t.party,
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: const TextStyle(
-                                          color: PesaColors.ink,
-                                          fontWeight: FontWeight.w700)),
-                                  const SizedBox(height: 3),
-                                  Text(
-                                    '${t.category} · ${t.time.day}/${t.time.month}/${t.time.year}'
-                                    '${t.needsReview ? ' · needs purpose' : ''}',
-                                    style: const TextStyle(
-                                        color: PesaColors.muted, fontSize: 12),
-                                  ),
-                                ],
-                              ),
-                            ),
-                            Text('$sign${ksh(t.amount)}',
-                                style: TextStyle(
-                                    color: color, fontWeight: FontWeight.w800)),
+                            Text(dayLabel(day),
+                                style: elevateBody(
+                                    weight: FontWeight.w700, size: 13)),
+                            const Spacer(),
+                            Text('-${ksh(dayOut(list))}',
+                                style: elevateBody(
+                                    size: 12, color: PesaColors.textMuted)),
                           ]),
                         ),
-                      ),
+                        for (final t in list)
+                          _activityRow(t),
+                      ],
                     );
                   },
                 ),
         ),
       ]),
+    );
+  }
+
+  Widget _activityRow(Tx t) {
+    final sign = switch (t.type) {
+      TxType.income => '+',
+      TxType.transfer => '',
+      _ => '-',
+    };
+    final color = switch (t.type) {
+      TxType.income => PesaColors.emerald,
+      TxType.transfer => PesaColors.textMuted,
+      _ => PesaColors.text,
+    };
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: Material(
+        color: PesaColors.surface,
+        borderRadius: BorderRadius.circular(16),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(16),
+          onTap: () async {
+            final category = await _pickCategory(selected: t.category);
+            if (category == null) return;
+            final cat = await _resolveCategoryChoice(category);
+            if (cat == null) return;
+            await store.setCategory(t, cat);
+            await _load();
+          },
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+            child: Row(children: [
+              Container(
+                width: 40,
+                height: 40,
+                decoration: BoxDecoration(
+                  color: t.needsReview
+                      ? PesaColors.amber.withValues(alpha: 0.15)
+                      : purposeColor(t.category).withValues(alpha: 0.18),
+                  borderRadius: BorderRadius.circular(12),
+                  border: t.needsReview
+                      ? Border.all(color: PesaColors.amber, width: 1.2)
+                      : null,
+                ),
+                child: Icon(
+                  t.needsReview
+                      ? Icons.help_outline
+                      : _categoryIcon(t.category),
+                  size: 18,
+                  color: t.needsReview
+                      ? PesaColors.amber
+                      : purposeColor(t.category),
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(t.party,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: elevateBody(weight: FontWeight.w700)),
+                    const SizedBox(height: 2),
+                    Text(
+                      t.needsReview
+                          ? 'Set purpose'
+                          : '${t.category} · ${t.time.hour.toString().padLeft(2, '0')}:${t.time.minute.toString().padLeft(2, '0')}',
+                      style: elevateBody(
+                        size: 12,
+                        color: t.needsReview
+                            ? PesaColors.amber
+                            : PesaColors.textMuted,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              Text('$sign${ksh(t.amount)}',
+                  style: elevateBody(weight: FontWeight.w800, color: color)),
+            ]),
+          ),
+        ),
+      ),
     );
   }
 
@@ -1157,113 +1718,117 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     final sorted = r.byCategory.entries.toList()
       ..sort((a, b) => b.value.compareTo(a.value));
     final items = filterTx(_txs, _span);
+    final top = sorted.isEmpty ? null : sorted.first;
+    final topPct = (top == null || r.spent == 0)
+        ? 0
+        : (top.value * 100 / r.spent).round();
 
-    return ColoredBox(
-      color: PesaColors.paperAlt,
+    return MistBackground(
       child: ListView(
         padding: const EdgeInsets.only(bottom: 110),
         children: [
           _periodChips(),
-          _sectionCard(
-            title: 'Spend by purpose',
-            subtitle: sorted.isEmpty
-                ? 'Nothing spent in this period yet'
-                : '${sorted.length} purposes · ${ksh(r.spent)} out',
-            trailing: TextButton.icon(
-              onPressed: () async {
-                final name = await _createPurpose();
-                if (name != null) _say('Added “$name”');
-              },
-              icon: const Icon(Icons.add, size: 18),
-              label: const Text('New'),
-            ),
-            child: sorted.isEmpty
-                ? const Text(
-                    'Import M-PESA messages or add cash out to see a breakdown.',
-                    style: TextStyle(color: PesaColors.muted))
-                : Column(children: [
-                    for (final e in sorted) ...[
-                      InkWell(
-                        borderRadius: BorderRadius.circular(12),
-                        onTap: () => setState(() {
-                          _expandedCategory =
-                              _expandedCategory == e.key ? null : e.key;
-                        }),
-                        onLongPress: () => _renamePurpose(e.key),
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(vertical: 8),
-                          child: Row(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Expanded(
-                                child: _categoryBar(
-                                    e.key, e.value, _budgets[e.key], r.spent),
-                              ),
-                              IconButton(
-                                tooltip: 'Rename purpose',
-                                onPressed: () => _renamePurpose(e.key),
-                                icon: const Icon(Icons.edit_outlined,
-                                    size: 18, color: PesaColors.muted),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                      if (_expandedCategory == e.key)
-                        Container(
-                          width: double.infinity,
-                          margin: const EdgeInsets.only(bottom: 12),
-                          padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
-                          decoration: BoxDecoration(
-                            color: PesaColors.paperAlt,
-                            borderRadius: BorderRadius.circular(14),
-                          ),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                'Tap a payment to remove or move it',
-                                style: elevateSans(
-                                    size: 12, color: PesaColors.muted),
-                              ),
-                              const SizedBox(height: 6),
-                              for (final t in items.where((x) =>
-                                  x.category == e.key &&
-                                  (x.type == TxType.expense ||
-                                      x.type == TxType.withdrawal ||
-                                      x.fee > 0)))
-                                InkWell(
-                                  onTap: () => _removeTxFromPurpose(t, e.key),
-                                  borderRadius: BorderRadius.circular(10),
-                                  child: Padding(
-                                    padding: const EdgeInsets.symmetric(
-                                        vertical: 8),
-                                    child: Row(children: [
-                                      Expanded(
-                                        child: Text(t.party,
-                                            maxLines: 1,
-                                            overflow: TextOverflow.ellipsis,
-                                            style: const TextStyle(
-                                                color: PesaColors.ink,
-                                                fontWeight: FontWeight.w600)),
-                                      ),
-                                      Text(ksh(t.amount + t.fee),
-                                          style: const TextStyle(
-                                              color: PesaColors.ink,
-                                              fontWeight: FontWeight.w800)),
-                                      const SizedBox(width: 6),
-                                      const Icon(Icons.close,
-                                          size: 16, color: PesaColors.muted),
-                                    ]),
-                                  ),
-                                ),
-                            ],
-                          ),
-                        ),
-                    ],
-                  ]),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+            child: Row(children: [
+              Text('Spend by purpose', style: elevateTitle(size: 17)),
+              const Spacer(),
+              TextButton.icon(
+                onPressed: () async {
+                  final name = await _createPurpose();
+                  if (name != null) _say('Added “$name”');
+                },
+                icon: Icon(Icons.add, size: 16, color: PesaColors.brand),
+                label: Text('+ New',
+                    style: elevateBody(
+                        weight: FontWeight.w700, color: PesaColors.brand)),
+              ),
+            ]),
           ),
-          if (_customCats.isNotEmpty)
+          if (sorted.isNotEmpty)
+            Container(
+              margin: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+              padding: const EdgeInsets.all(16),
+              decoration: _softCard,
+              child: Row(children: [
+                SizedBox(
+                  width: 88,
+                  height: 88,
+                  child: CustomPaint(
+                    painter: _DonutPainter(
+                      slices: [
+                        for (final e in sorted.take(6))
+                          (e.value / (r.spent == 0 ? 1 : r.spent),
+                              purposeColor(e.key)),
+                      ],
+                    ),
+                    child: Center(
+                      child: Text(
+                        ksh(r.spent).replaceFirst('Ksh ', ''),
+                        style: elevateTitle(size: 14),
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 16),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text('${sorted.length} purposes',
+                          style: elevateBody(
+                              weight: FontWeight.w700, size: 15)),
+                      const SizedBox(height: 6),
+                      if (top != null)
+                        Text('Top: ${top.key} · $topPct%',
+                            style: elevateBody(
+                                size: 13, color: PesaColors.textMuted)),
+                      const SizedBox(height: 4),
+                      Text('${ksh(r.spent)} out',
+                          style: elevateBody(
+                              size: 12, color: PesaColors.textMuted)),
+                    ],
+                  ),
+                ),
+              ]),
+            ),
+          if (sorted.isEmpty)
+            Padding(
+              padding: const EdgeInsets.all(28),
+              child: Text(
+                'Import M-PESA messages or add cash out to see a breakdown.',
+                textAlign: TextAlign.center,
+                style: elevateBody(color: PesaColors.textMuted),
+              ),
+            )
+          else
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              child: Wrap(
+                spacing: 10,
+                runSpacing: 10,
+                children: [
+                  for (final e in sorted)
+                    SizedBox(
+                      width: (MediaQuery.of(context).size.width - 42) / 2,
+                      child: _purposeTile(
+                        e.key,
+                        e.value,
+                        _budgets[e.key],
+                        items
+                            .where((x) =>
+                                x.category == e.key &&
+                                (x.type == TxType.expense ||
+                                    x.type == TxType.withdrawal ||
+                                    x.fee > 0))
+                            .toList(),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          if (_customCats.isNotEmpty) ...[
+            const SizedBox(height: 16),
             _sectionCard(
               title: 'Your purposes',
               subtitle: 'Tap a name to rename it',
@@ -1273,19 +1838,113 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
                 children: [
                   for (final name in _customCats)
                     ActionChip(
-                      avatar: const Icon(Icons.edit_outlined,
-                          size: 16, color: PesaColors.forest),
+                      avatar: Icon(Icons.edit_outlined,
+                          size: 14, color: PesaColors.brand),
                       label: Text(name,
-                          style: const TextStyle(
-                              color: PesaColors.ink,
-                              fontWeight: FontWeight.w600)),
-                      backgroundColor: PesaColors.tealMist,
+                          style: elevateBody(weight: FontWeight.w600)),
+                      backgroundColor: PesaColors.surface2,
                       onPressed: () => _renamePurpose(name),
                     ),
                 ],
               ),
             ),
+          ],
         ],
+      ),
+    );
+  }
+
+  Widget _purposeTile(
+      String name, int used, int? budget, List<Tx> txs) {
+    final expanded = _expandedCategory == name;
+    final max = budget ?? (used == 0 ? 1 : used);
+    final value = budget == null ? 0.0 : (used / max).clamp(0.0, 1.0);
+    return Material(
+      color: PesaColors.surface,
+      borderRadius: BorderRadius.circular(18),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(18),
+        onTap: () => setState(() {
+          _expandedCategory = expanded ? null : name;
+        }),
+        child: Padding(
+          padding: const EdgeInsets.all(12),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(children: [
+                Container(
+                  width: 32,
+                  height: 32,
+                  decoration: BoxDecoration(
+                    color: purposeColor(name).withValues(alpha: 0.18),
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: Icon(_categoryIcon(name),
+                      size: 16, color: purposeColor(name)),
+                ),
+                const Spacer(),
+                InkWell(
+                  onTap: () => _renamePurpose(name),
+                  child: Icon(Icons.edit_outlined,
+                      size: 14, color: PesaColors.textMuted),
+                ),
+              ]),
+              const SizedBox(height: 10),
+              Text(name,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: elevateBody(weight: FontWeight.w700, size: 13)),
+              const SizedBox(height: 4),
+              Text(ksh(used), style: elevateTitle(size: 16)),
+              if (budget != null) ...[
+                const SizedBox(height: 6),
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(4),
+                  child: LinearProgressIndicator(
+                    value: value,
+                    minHeight: 4,
+                    backgroundColor: PesaColors.surface2,
+                    color: value > 1
+                        ? PesaColors.coral
+                        : purposeColor(name),
+                  ),
+                ),
+                const SizedBox(height: 4),
+                Text('${(value * 100).round()}% of ${ksh(budget)}',
+                    style: elevateBody(
+                        size: 10, color: PesaColors.textMuted)),
+              ],
+              if (expanded) ...[
+                const SizedBox(height: 10),
+                Text('Tap a payment to remove or move it',
+                    style:
+                        elevateBody(size: 10, color: PesaColors.textMuted)),
+                for (final t in txs)
+                  InkWell(
+                    onTap: () => _removeTxFromPurpose(t, name),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 6),
+                      child: Row(children: [
+                        Expanded(
+                          child: Text(t.party,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: elevateBody(size: 12)),
+                        ),
+                        Text(ksh(t.amount + t.fee),
+                            style: elevateBody(
+                                size: 12, weight: FontWeight.w700)),
+                        const SizedBox(width: 4),
+                        Icon(Icons.close,
+                            size: 14, color: PesaColors.textMuted),
+                      ]),
+                    ),
+                  ),
+              ],
+            ],
+          ),
+        ),
       ),
     );
   }
@@ -1296,51 +1955,128 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
         : DateSpan.forPreset(PeriodPreset.month);
     final r = analyse(_txs, span, _budgets,
         periodLabel: _budgetPeriod == BudgetPeriod.week ? 'week' : 'month');
+    final totalBudget =
+        _budgets.values.fold<int>(0, (a, b) => a + b);
+    final usedOfBudgeted = _budgets.keys.fold<int>(
+        0, (a, k) => a + (r.byCategory[k] ?? 0));
+    final pct = totalBudget == 0
+        ? 0.0
+        : (usedOfBudgeted / totalBudget).clamp(0.0, 1.5);
 
-    return ColoredBox(
-      color: PesaColors.paperAlt,
-      child: ListView(padding: const EdgeInsets.fromLTRB(20, 14, 20, 110), children: [
-        Container(
-          padding: const EdgeInsets.all(4),
-          decoration: _softCard.copyWith(borderRadius: BorderRadius.circular(16)),
-          child: Row(children: [
-            Expanded(child: _budgetToggle('Weekly', BudgetPeriod.week)),
-            Expanded(child: _budgetToggle('Monthly', BudgetPeriod.month)),
-          ]),
-        ),
-        const SizedBox(height: 14),
-        _sectionCard(
-          margin: EdgeInsets.zero,
-          title: '${_budgetPeriod == BudgetPeriod.week ? 'Weekly' : 'Monthly'} budgets',
-          subtitle: 'Limits for ${_budgetPeriod == BudgetPeriod.week ? 'this week' : 'this month'}',
-          child: Column(children: [
-            if (_budgets.isEmpty)
-              const Padding(
-                padding: EdgeInsets.symmetric(vertical: 12),
-                child: Text('No budgets yet. Add one for a purpose you care about.',
-                    style: TextStyle(color: PesaColors.ink)),
-              ),
-            for (final e in _budgets.entries)
-              _categoryBar(e.key, r.byCategory[e.key] ?? 0, e.value, r.spent),
-            const SizedBox(height: 8),
-            SizedBox(
-              width: double.infinity,
-              child: FilledButton.icon(
-                onPressed: _setBudget,
-                icon: const Icon(Icons.add),
-                label: const Text('Set a budget'),
-              ),
+    return MistBackground(
+      child: ListView(
+        padding: const EdgeInsets.fromLTRB(16, 12, 16, 110),
+        children: [
+          Container(
+            padding: const EdgeInsets.all(4),
+            decoration: BoxDecoration(
+              color: PesaColors.surface,
+              borderRadius: BorderRadius.circular(18),
             ),
-          ]),
-        ),
-      ]),
+            child: Row(children: [
+              Expanded(child: _budgetToggle('Weekly', BudgetPeriod.week)),
+              Expanded(child: _budgetToggle('Monthly', BudgetPeriod.month)),
+            ]),
+          ),
+          const SizedBox(height: 14),
+          Container(
+            padding: const EdgeInsets.all(18),
+            decoration: _softCard,
+            child: Row(children: [
+              SizedBox(
+                width: 84,
+                height: 84,
+                child: CustomPaint(
+                  painter: _RingPainter(
+                    progress: pct.clamp(0.0, 1.0),
+                    color: pct > 1
+                        ? PesaColors.coral
+                        : (pct >= 0.8
+                            ? PesaColors.amber
+                            : PesaColors.brand),
+                  ),
+                  child: Center(
+                    child: Text('${(pct * 100).round()}%',
+                        style: elevateTitle(size: 14)),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 16),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      _budgetPeriod == BudgetPeriod.week
+                          ? 'Weekly budget used'
+                          : 'Monthly budget used',
+                      style: elevateBody(weight: FontWeight.w700),
+                    ),
+                    const SizedBox(height: 6),
+                    Text(
+                      totalBudget == 0
+                          ? 'No budgets set yet'
+                          : pct > 1
+                              ? 'Over by ${ksh(usedOfBudgeted - totalBudget)}'
+                              : '${ksh(totalBudget - usedOfBudgeted)} remaining',
+                      style: elevateBody(
+                          size: 13, color: PesaColors.textMuted),
+                    ),
+                  ],
+                ),
+              ),
+            ]),
+          ),
+          const SizedBox(height: 12),
+          _sectionCard(
+            margin: EdgeInsets.zero,
+            title:
+                '${_budgetPeriod == BudgetPeriod.week ? 'Weekly' : 'Monthly'} budgets',
+            subtitle:
+                'Limits for ${_budgetPeriod == BudgetPeriod.week ? 'this week' : 'this month'}',
+            child: Column(children: [
+              if (_budgets.isEmpty)
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 12),
+                  child: Text(
+                    'No budgets yet. Add one for a purpose you care about.',
+                    style: elevateBody(color: PesaColors.textMuted),
+                  ),
+                ),
+              for (final e in _budgets.entries)
+                _categoryBar(
+                    e.key, r.byCategory[e.key] ?? 0, e.value, r.spent),
+              const SizedBox(height: 8),
+              SizedBox(
+                width: double.infinity,
+                child: FilledButton.icon(
+                  onPressed: _setBudget,
+                  style: FilledButton.styleFrom(
+                    backgroundColor: PesaColors.cta,
+                    foregroundColor: PesaColors.onCta,
+                    padding: const EdgeInsets.symmetric(vertical: 14),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(16),
+                    ),
+                  ),
+                  icon: Icon(Icons.add),
+                  label: Text('Set a budget',
+                      style: elevateBody(
+                          weight: FontWeight.w800,
+                          color: PesaColors.onCta)),
+                ),
+              ),
+            ]),
+          ),
+        ],
+      ),
     );
   }
 
   Widget _budgetToggle(String label, BudgetPeriod period) {
     final selected = _budgetPeriod == period;
     return InkWell(
-      borderRadius: BorderRadius.circular(12),
+      borderRadius: BorderRadius.circular(14),
       onTap: () async {
         setState(() => _budgetPeriod = period);
         await _load();
@@ -1348,15 +2084,96 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
       child: Container(
         padding: const EdgeInsets.symmetric(vertical: 12),
         decoration: BoxDecoration(
-          color: selected ? PesaColors.ink : Colors.transparent,
-          borderRadius: BorderRadius.circular(12),
+          color: selected ? PesaColors.chipSelected : Colors.transparent,
+          borderRadius: BorderRadius.circular(14),
         ),
         alignment: Alignment.center,
         child: Text(
           label,
-          style: elevateSans(
+          style: elevateBody(
             weight: FontWeight.w800,
-            color: selected ? PesaColors.gold : PesaColors.ink,
+            color: selected ? PesaColors.onChipSelected : PesaColors.textMuted,
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _floatingNav() {
+    Widget item(int i, IconData icon, String label) {
+      final selected = _tab == i;
+      return Expanded(
+        child: InkWell(
+          onTap: () => setState(() => _tab = i),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(icon,
+                  size: 22,
+                  color: selected ? PesaColors.brand : PesaColors.textMuted),
+              const SizedBox(height: 4),
+              Text(label,
+                  style: elevateBody(
+                    size: 10,
+                    weight: selected ? FontWeight.w700 : FontWeight.w500,
+                    color:
+                        selected ? PesaColors.brand : PesaColors.textMuted,
+                  )),
+            ],
+          ),
+        ),
+      );
+    }
+
+    return SafeArea(
+      top: false,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+        child: SizedBox(
+          height: 72,
+          child: Stack(
+            alignment: Alignment.bottomCenter,
+            children: [
+              GlassPanel(
+                margin: EdgeInsets.zero,
+                padding: EdgeInsets.zero,
+                borderRadius: BorderRadius.circular(28),
+                opacity: 0.72,
+                blur: 22,
+                child: SizedBox(
+                  height: 64,
+                  child: Row(children: [
+                    item(0, Icons.home_rounded, 'Home'),
+                    item(1, Icons.bar_chart_rounded, 'Activity'),
+                    const SizedBox(width: 56),
+                    item(2, Icons.grid_view_rounded, 'Categories'),
+                    item(3, Icons.pie_chart_rounded, 'Budgets'),
+                  ]),
+                ),
+              ),
+              Positioned(
+                top: 0,
+                child: GestureDetector(
+                  onTap: _addCash,
+                  child: Container(
+                    width: 56,
+                    height: 56,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      color: PesaColors.cta,
+                      boxShadow: [
+                        BoxShadow(
+                          color: PesaColors.cta.withValues(alpha: 0.35),
+                          blurRadius: 16,
+                          offset: const Offset(0, 6),
+                        ),
+                      ],
+                    ),
+                    child: Icon(Icons.add, color: PesaColors.onCta, size: 28),
+                  ),
+                ),
+              ),
+            ],
           ),
         ),
       ),
@@ -1366,15 +2183,36 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: PesaColors.cream,
+      backgroundColor: PesaColors.voidBg,
+      extendBody: true,
       appBar: AppBar(
-        backgroundColor: PesaColors.cream,
-        foregroundColor: PesaColors.forest,
-        elevation: 0,
-        surfaceTintColor: Colors.transparent,
-        scrolledUnderElevation: 0,
-        title: Text('elevate', style: elevateSerif(size: 26, weight: FontWeight.w700)),
+        backgroundColor: Colors.transparent,
+        title: Row(children: [
+          Container(
+            width: 28,
+            height: 28,
+            margin: const EdgeInsets.only(right: 8),
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              color: PesaColors.brand.withValues(alpha: 0.15),
+            ),
+            child: Icon(Icons.north_east_rounded,
+                size: 16, color: PesaColors.brand),
+          ),
+          Text('elevate',
+              style: elevateTitle(size: 20, color: PesaColors.brand)),
+        ]),
         actions: [
+          _roundAction(
+            icon: PesaColors.isDark
+                ? Icons.light_mode_outlined
+                : Icons.dark_mode_outlined,
+            tooltip: PesaColors.isDark ? 'Light mode' : 'Dark mode',
+            onPressed: () async {
+              await elevateAppKey.currentState?.toggleTheme();
+              if (mounted) setState(() {});
+            },
+          ),
           _roundAction(
             icon: Icons.sms_outlined,
             tooltip: 'Read SMS',
@@ -1388,7 +2226,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
           Padding(
             padding: const EdgeInsets.only(right: 12),
             child: _roundAction(
-              icon: Icons.settings_outlined,
+              icon: Icons.person_outline,
               tooltip: 'Settings',
               onPressed: _settings,
             ),
@@ -1401,40 +2239,68 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
         2 => _categoriesTab(),
         _ => _budgetsTab(),
       },
-      floatingActionButton: FloatingActionButton.extended(
-        onPressed: _addCash,
-        backgroundColor: PesaColors.gold,
-        foregroundColor: PesaColors.forestDeep,
-        icon: const Icon(Icons.add),
-        label: Text('Cash out',
-            style: elevateSans(weight: FontWeight.w700, color: PesaColors.forestDeep)),
-      ),
-      bottomNavigationBar: NavigationBar(
-        selectedIndex: _tab,
-        onDestinationSelected: (i) => setState(() => _tab = i),
-        destinations: const [
-          NavigationDestination(
-            icon: Icon(Icons.home_outlined),
-            selectedIcon: Icon(Icons.home_rounded),
-            label: 'Home',
-          ),
-          NavigationDestination(
-            icon: Icon(Icons.bar_chart_outlined),
-            selectedIcon: Icon(Icons.bar_chart_rounded),
-            label: 'Activity',
-          ),
-          NavigationDestination(
-            icon: Icon(Icons.grid_view_outlined),
-            selectedIcon: Icon(Icons.grid_view_rounded),
-            label: 'Categories',
-          ),
-          NavigationDestination(
-            icon: Icon(Icons.pie_chart_outline),
-            selectedIcon: Icon(Icons.pie_chart),
-            label: 'Budgets',
-          ),
-        ],
-      ),
+      bottomNavigationBar: _floatingNav(),
     );
   }
+}
+
+class _DonutPainter extends CustomPainter {
+  final List<(double, Color)> slices;
+  _DonutPainter({required this.slices});
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final center = Offset(size.width / 2, size.height / 2);
+    final radius = size.shortestSide / 2;
+    final stroke = radius * 0.28;
+    final rect = Rect.fromCircle(center: center, radius: radius - stroke / 2);
+    var start = -1.5708;
+    final bg = Paint()
+      ..color = PesaColors.surface2
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = stroke;
+    canvas.drawArc(rect, 0, 6.2832, false, bg);
+    for (final (frac, color) in slices) {
+      final sweep = frac.clamp(0.0, 1.0) * 6.2832;
+      final paint = Paint()
+        ..color = color
+        ..style = PaintingStyle.stroke
+        ..strokeCap = StrokeCap.round
+        ..strokeWidth = stroke;
+      canvas.drawArc(rect, start, sweep, false, paint);
+      start += sweep;
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _DonutPainter oldDelegate) => true;
+}
+
+class _RingPainter extends CustomPainter {
+  final double progress;
+  final Color color;
+  _RingPainter({required this.progress, required this.color});
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final center = Offset(size.width / 2, size.height / 2);
+    final radius = size.shortestSide / 2;
+    final stroke = 8.0;
+    final rect = Rect.fromCircle(center: center, radius: radius - stroke / 2);
+    final bg = Paint()
+      ..color = PesaColors.surface2
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = stroke;
+    final fg = Paint()
+      ..color = color
+      ..style = PaintingStyle.stroke
+      ..strokeCap = StrokeCap.round
+      ..strokeWidth = stroke;
+    canvas.drawArc(rect, 0, 6.2832, false, bg);
+    canvas.drawArc(rect, -1.5708, progress * 6.2832, false, fg);
+  }
+
+  @override
+  bool shouldRepaint(covariant _RingPainter oldDelegate) =>
+      oldDelegate.progress != progress || oldDelegate.color != color;
 }

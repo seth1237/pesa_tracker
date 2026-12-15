@@ -30,6 +30,23 @@ loadEnvFile(path.join(__dirname, '.env'));
 const COLS = ['id', 'type', 'amount', 'fee', 'balance', 'party', 'category', 'time', 'updated_at'];
 // Session lifetime: ~10 years so the phone stays signed in.
 const SESSION_MS = 10 * 365 * 24 * 60 * 60 * 1000;
+const RELEASES_DIR = path.join(__dirname, 'releases');
+const VERSION_FILE = path.join(RELEASES_DIR, 'version.json');
+
+function readAppVersion() {
+  if (!fs.existsSync(VERSION_FILE)) return null;
+  try {
+    return JSON.parse(fs.readFileSync(VERSION_FILE, 'utf8'));
+  } catch {
+    return null;
+  }
+}
+
+function contentTypeFor(file) {
+  if (file.endsWith('.apk')) return 'application/vnd.android.package-archive';
+  if (file.endsWith('.json')) return 'application/json';
+  return 'application/octet-stream';
+}
 
 function hashPassword(password, salt = crypto.randomBytes(16).toString('hex')) {
   const password_hash = crypto.scryptSync(password, salt, 64).toString('hex');
@@ -210,7 +227,39 @@ function createServer(pool, legacyToken) {
     const url = (req.url || '').split('?')[0];
 
     if (req.method === 'GET' && url === '/health') {
-      return send(200, { ok: true });
+      const ver = readAppVersion();
+      return send(200, {
+        ok: true,
+        appVersion: ver?.version ?? null,
+        appVersionCode: ver?.versionCode ?? null,
+      });
+    }
+
+    if (req.method === 'GET' && url === '/app/version') {
+      const ver = readAppVersion();
+      if (!ver) return send(404, { error: 'no release published' });
+      return send(200, ver);
+    }
+
+    if (req.method === 'GET' && url.startsWith('/app/download/')) {
+      const name = path.basename(url.slice('/app/download/'.length));
+      if (!name || name !== path.basename(name) || name.includes('..')) {
+        return send(400, { error: 'bad file' });
+      }
+      const filePath = path.join(RELEASES_DIR, name);
+      if (!filePath.startsWith(RELEASES_DIR) || !fs.existsSync(filePath)) {
+        return send(404, { error: 'not found' });
+      }
+      const stat = fs.statSync(filePath);
+      res.writeHead(200, {
+        'content-type': contentTypeFor(name),
+        'content-length': stat.size,
+        'content-disposition': `attachment; filename="${name}"`,
+        'access-control-allow-origin': '*',
+        'cache-control': 'public, max-age=300',
+      });
+      fs.createReadStream(filePath).pipe(res);
+      return;
     }
 
     try {

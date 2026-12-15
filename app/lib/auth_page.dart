@@ -4,8 +4,7 @@ import 'auth.dart';
 import 'db.dart';
 import 'theme.dart';
 
-/// First-run / signed-out screen. Account create and login require the network.
-/// Server URL is baked in ([defaultServerUrl]) — not shown to the user.
+/// Dark create-account / sign-in. Server URL is baked in.
 class AuthPage extends StatefulWidget {
   final Store store;
   final VoidCallback onSignedIn;
@@ -31,7 +30,6 @@ class _AuthPageState extends State<AuthPage> {
   }
 
   Future<void> _prefill() async {
-    // Always keep the production API endpoint on device.
     await widget.store.set('url', defaultServerUrl);
     final email = await widget.store.get('email') ?? '';
     if (!mounted) return;
@@ -52,14 +50,8 @@ class _AuthPageState extends State<AuthPage> {
     });
     try {
       final session = _create
-          ? await registerAccount(
-              email: _email.text,
-              password: _password.text,
-            )
-          : await loginAccount(
-              email: _email.text,
-              password: _password.text,
-            );
+          ? await registerAccount(email: _email.text, password: _password.text)
+          : await loginAccount(email: _email.text, password: _password.text);
       await saveSession(widget.store, session);
       if (!mounted) return;
       widget.onSignedIn();
@@ -74,27 +66,30 @@ class _AuthPageState extends State<AuthPage> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: PesaColors.cream,
+      backgroundColor: PesaColors.voidBg,
       body: SafeArea(
         child: ListView(
-          padding: const EdgeInsets.fromLTRB(24, 36, 24, 24),
+          padding: const EdgeInsets.fromLTRB(24, 40, 24, 28),
           children: [
-            Text('elevate', style: elevateSerif(size: 34, weight: FontWeight.w700)),
-            const SizedBox(height: 6),
-            const GoldUnderline(width: 56),
-            const SizedBox(height: 12),
+            Text('elevate', style: elevateTitle(size: 22, color: PesaColors.lime)),
+            const SizedBox(height: 28),
+            Text(
+              _create ? 'Create your\naccount' : 'Welcome\nback',
+              style: elevateDisplay(size: 34),
+            ),
+            const SizedBox(height: 10),
             Text(
               _create
-                  ? 'Create an account to back up your money story. You need to be online for this step.'
-                  : 'Sign in to restore your sync session. You need to be online for this step.',
-              style: elevateSans(size: 14, color: PesaColors.muted, height: 1.4),
+                  ? 'Back up and sync your data to the cloud. You need to be online.'
+                  : 'Sign in to restore your backup and sync. You need to be online.',
+              style: elevateBody(size: 14, color: PesaColors.textMuted, height: 1.4),
             ),
             const SizedBox(height: 28),
             Container(
               padding: const EdgeInsets.all(4),
               decoration: BoxDecoration(
-                color: PesaColors.paper,
-                borderRadius: BorderRadius.circular(16),
+                color: PesaColors.surface,
+                borderRadius: BorderRadius.circular(24),
               ),
               child: Row(children: [
                 Expanded(child: _modeChip('Create account', true)),
@@ -102,62 +97,72 @@ class _AuthPageState extends State<AuthPage> {
               ]),
             ),
             const SizedBox(height: 22),
-            _field(
+            Text('Email', style: elevateLabel()),
+            const SizedBox(height: 8),
+            TextField(
               controller: _email,
-              label: 'Email',
-              hint: 'you@example.com',
-              keyboard: TextInputType.emailAddress,
+              keyboardType: TextInputType.emailAddress,
+              style: elevateBody(weight: FontWeight.w600),
+              decoration: const InputDecoration(hintText: 'you@example.com'),
             ),
-            const SizedBox(height: 14),
-            _field(
+            const SizedBox(height: 16),
+            Text('Password', style: elevateLabel()),
+            const SizedBox(height: 8),
+            TextField(
               controller: _password,
-              label: 'Password',
-              hint: _create ? 'At least 8 characters' : 'Your password',
-              obscure: _obscure,
-              suffix: IconButton(
-                onPressed: () => setState(() => _obscure = !_obscure),
-                icon: Icon(
-                  _obscure ? Icons.visibility_outlined : Icons.visibility_off_outlined,
-                  color: PesaColors.muted,
+              obscureText: _obscure,
+              style: elevateBody(weight: FontWeight.w600),
+              decoration: InputDecoration(
+                hintText: _create ? 'At least 8 characters' : '••••••••',
+                suffixIcon: IconButton(
+                  onPressed: () => setState(() => _obscure = !_obscure),
+                  icon: Icon(
+                    _obscure ? Icons.visibility_outlined : Icons.visibility_off_outlined,
+                    color: PesaColors.textMuted,
+                  ),
                 ),
               ),
             ),
             if (_error != null) ...[
-              const SizedBox(height: 14),
-              Text(_error!, style: elevateSans(color: PesaColors.rust, size: 13)),
+              const SizedBox(height: 12),
+              Text(_error!, style: elevateBody(size: 13, color: PesaColors.coral)),
             ],
-            const SizedBox(height: 24),
+            const SizedBox(height: 28),
             SizedBox(
               width: double.infinity,
+              height: 54,
               child: FilledButton(
                 onPressed: _busy ? null : _submit,
                 style: FilledButton.styleFrom(
-                  backgroundColor: PesaColors.forest,
-                  foregroundColor: PesaColors.gold,
-                  padding: const EdgeInsets.symmetric(vertical: 16),
+                  backgroundColor: PesaColors.lime,
+                  foregroundColor: PesaColors.voidBg,
+                  disabledBackgroundColor: PesaColors.surface2,
                   shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(16),
+                    borderRadius: BorderRadius.circular(18),
                   ),
                 ),
                 child: _busy
-                    ? const SizedBox(
+                    ? SizedBox(
                         width: 22,
                         height: 22,
                         child: CircularProgressIndicator(
                           strokeWidth: 2.4,
-                          color: PesaColors.gold,
+                          color: PesaColors.onCta,
                         ),
                       )
                     : Text(
                         _create ? 'Create account' : 'Sign in',
-                        style: elevateSans(weight: FontWeight.w800, color: PesaColors.gold),
+                        style: elevateBody(
+                          weight: FontWeight.w800,
+                          color: PesaColors.onCta,
+                        ),
                       ),
               ),
             ),
-            const SizedBox(height: 18),
+            const SizedBox(height: 16),
             Text(
-              'After this, you will set a local opening PIN. That PIN works offline and only unlocks this phone.',
-              style: elevateSans(size: 12, color: PesaColors.muted, height: 1.4),
+              'Next you’ll set a local PIN — it works offline.',
+              style: elevateBody(size: 12, color: PesaColors.textMuted),
             ),
           ],
         ),
@@ -168,10 +173,10 @@ class _AuthPageState extends State<AuthPage> {
   Widget _modeChip(String label, bool createMode) {
     final selected = _create == createMode;
     return Material(
-      color: selected ? PesaColors.forest : Colors.transparent,
-      borderRadius: BorderRadius.circular(12),
+      color: selected ? PesaColors.lime : Colors.transparent,
+      borderRadius: BorderRadius.circular(20),
       child: InkWell(
-        borderRadius: BorderRadius.circular(12),
+        borderRadius: BorderRadius.circular(20),
         onTap: () => setState(() {
           _create = createMode;
           _error = null;
@@ -181,38 +186,11 @@ class _AuthPageState extends State<AuthPage> {
           child: Text(
             label,
             textAlign: TextAlign.center,
-            style: elevateSans(
+            style: elevateBody(
               weight: FontWeight.w700,
-              color: selected ? PesaColors.gold : PesaColors.ink,
+              color: selected ? PesaColors.voidBg : PesaColors.textMuted,
             ),
           ),
-        ),
-      ),
-    );
-  }
-
-  Widget _field({
-    required TextEditingController controller,
-    required String label,
-    required String hint,
-    TextInputType? keyboard,
-    bool obscure = false,
-    Widget? suffix,
-  }) {
-    return TextField(
-      controller: controller,
-      keyboardType: keyboard,
-      obscureText: obscure,
-      style: elevateSans(weight: FontWeight.w600),
-      decoration: InputDecoration(
-        labelText: label,
-        hintText: hint,
-        filled: true,
-        fillColor: PesaColors.paper,
-        suffixIcon: suffix,
-        border: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(14),
-          borderSide: BorderSide.none,
         ),
       ),
     );

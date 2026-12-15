@@ -1,5 +1,12 @@
 import 'models.dart';
 
+class DayFlow {
+  final DateTime day;
+  final int income;
+  final int spent;
+  const DayFlow(this.day, this.income, this.spent);
+}
+
 class Insights {
   int income = 0;
   int spent = 0; // includes fees
@@ -10,6 +17,7 @@ class Insights {
   final byCategory = <String, int>{};
   final byParty = <String, int>{};
   final advice = <String>[];
+  final byDay = <DayFlow>[];
 
   int get net => income - spent;
 
@@ -38,13 +46,20 @@ Insights _totals(List<Tx> all, DateSpan span) {
   final r = Insights();
   var withdrawn = 0;
   var manual = 0;
+  final dayIn = <DateTime, int>{};
+  final dayOut = <DateTime, int>{};
 
   for (final t in all) {
     if (!_inSpan(t.time, span)) continue;
+    final day = DateTime(t.time.year, t.time.month, t.time.day);
     final isSpend = t.type == TxType.expense || t.type == TxType.withdrawal;
     final cost = (isSpend ? t.amount : 0) + t.fee;
-    if (t.type == TxType.income) r.income += t.amount;
+    if (t.type == TxType.income) {
+      r.income += t.amount;
+      dayIn.update(day, (v) => v + t.amount, ifAbsent: () => t.amount);
+    }
     r.spent += cost;
+    if (cost > 0) dayOut.update(day, (v) => v + cost, ifAbsent: () => cost);
     r.fees += t.fee;
     if (t.fee > 0) {
       r.byCategory.update('Fees', (v) => v + t.fee, ifAbsent: () => t.fee);
@@ -60,6 +75,14 @@ Insights _totals(List<Tx> all, DateSpan span) {
   if (overlap > 0) {
     r.spent -= overlap;
     r.byCategory.update('Cash', (v) => v - overlap);
+  }
+
+  // Build a continuous day series for the cash-flow chart.
+  for (var d = span.start;
+      d.isBefore(span.end);
+      d = d.add(const Duration(days: 1))) {
+    final day = DateTime(d.year, d.month, d.day);
+    r.byDay.add(DayFlow(day, dayIn[day] ?? 0, dayOut[day] ?? 0));
   }
   return r;
 }

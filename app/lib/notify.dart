@@ -1,5 +1,7 @@
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 
+import 'simulation.dart';
+
 const _channelId = 'elevate_classify';
 const _channelName = 'Transaction purpose';
 
@@ -15,7 +17,10 @@ Future<void> initNotifications() async {
   );
   final androidPlugin = _plugin.resolvePlatformSpecificImplementation<
       AndroidFlutterLocalNotificationsPlugin>();
-  await androidPlugin?.requestNotificationsPermission();
+  // Simulation skips the system prompt so the UI can be walked unattended.
+  if (!simulationMode) {
+    await androidPlugin?.requestNotificationsPermission();
+  }
   await androidPlugin?.createNotificationChannel(
     const AndroidNotificationChannel(
       _channelId,

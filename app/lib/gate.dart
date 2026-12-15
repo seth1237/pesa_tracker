@@ -4,6 +4,7 @@ import 'auth.dart';
 import 'auth_page.dart';
 import 'db.dart';
 import 'pin_page.dart';
+import 'simulation.dart';
 
 enum GatePhase { loading, auth, setPin, unlock, home }
 
@@ -53,6 +54,12 @@ class AppGateState extends State<AppGate> with WidgetsBindingObserver {
   }
 
   Future<void> _resolve() async {
+    if (simulationMode) {
+      await markActive(widget.store);
+      if (!mounted) return;
+      setState(() => _phase = GatePhase.home);
+      return;
+    }
     final session = await loadSession(widget.store);
     if (session == null) {
       if (!mounted) return;
