@@ -1,2 +1,2 @@
-*.apk
+# App Bundles stay local — track the single published APK instead.
 *.aab

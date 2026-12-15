@@ -12,11 +12,18 @@
 cd app
 flutter build apk --release --split-per-abi --obfuscate --split-debug-info=build/symbols
 
-# Prefer the arm64 APK for modern phones
+# Prefer the arm64 APK for modern phones.
+# This deletes any previous APK in server/releases/ and keeps only the new one.
 ../scripts/publish-apk.sh \
   build/app/outputs/flutter-apk/app-arm64-v8a-release.apk
 
-# Deploy server/releases/ to the VPS and reload PM2
+# Ship via git (APK is tracked — one file at a time)
+git add server/releases/
+git commit -m "Release Elevate $(grep '^version:' pubspec.yaml | awk '{print $2}')"
+git push
+
+# On the VPS:
+#   cd ~/pesa_tracker && git pull && pm2 restart pesa-api
 ```
 
 Bump `version:` in `app/pubspec.yaml` (e.g. `1.1.3+13`) before every store/OTA release. `versionCode` after `+` must always increase.
