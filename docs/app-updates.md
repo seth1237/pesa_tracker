@@ -32,7 +32,7 @@ Bump `version:` in `app/pubspec.yaml` (e.g. `1.1.3+13`) before every store/OTA r
 
 | Field | Meaning |
 | --- | --- |
-| `version` | Display name (`1.1.2`) |
+| `version` | Display name (`1.1.3`) |
 | `versionCode` | Integer compared by the app |
 | `url` | Absolute download URL |
 | `sha256` | Hex digest of the APK |
