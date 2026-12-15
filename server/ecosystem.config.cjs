@@ -11,9 +11,13 @@ module.exports = {
       watch: false,
       max_memory_restart: '250M',
       time: true,
+      // Values come from the shell that runs `pm2 start` (start-pesa-api.sh sources .env).
       env: {
         NODE_ENV: 'production',
-        PORT: 3010,
+        PORT: process.env.PORT || '3012',
+        HOST: process.env.HOST || '127.0.0.1',
+        DATABASE_URL: process.env.DATABASE_URL || '',
+        SYNC_TOKEN: process.env.SYNC_TOKEN || '',
       },
     },
   ],

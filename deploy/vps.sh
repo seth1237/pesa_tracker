@@ -5,7 +5,7 @@
 set -euo pipefail
 
 DOMAIN="${DOMAIN:-pesa.codewithseth.co.ke}"
-PORT="${PORT:-3010}"
+PORT="${PORT:-3012}"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
 
