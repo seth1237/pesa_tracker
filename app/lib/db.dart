@@ -9,10 +9,43 @@ class Store {
   final Database _db;
   Store._(this._db);
 
+  static Future<void> _createTogetherTables(Database db) async {
+    await db.execute('''CREATE TABLE IF NOT EXISTS goal(
+      id TEXT PRIMARY KEY,
+      name TEXT NOT NULL,
+      target_cents INTEGER NOT NULL,
+      due_ms INTEGER,
+      source TEXT NOT NULL,
+      payee TEXT,
+      is_main INTEGER NOT NULL DEFAULT 0,
+      closed INTEGER NOT NULL DEFAULT 0,
+      created_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL)''');
+    await db.execute('''CREATE TABLE IF NOT EXISTS goal_contribution(
+      id TEXT PRIMARY KEY,
+      goal_id TEXT NOT NULL,
+      amount_cents INTEGER NOT NULL,
+      time_ms INTEGER NOT NULL,
+      kind TEXT NOT NULL,
+      tx_id TEXT,
+      note TEXT)''');
+    await db.execute('''CREATE TABLE IF NOT EXISTS win_event(
+      id TEXT PRIMARY KEY,
+      type TEXT NOT NULL,
+      day_key TEXT NOT NULL,
+      meta_json TEXT,
+      dismissed INTEGER NOT NULL DEFAULT 0,
+      created_at INTEGER NOT NULL)''');
+    await db.execute('''CREATE TABLE IF NOT EXISTS achievement(
+      id TEXT PRIMARY KEY,
+      badge_key TEXT NOT NULL UNIQUE,
+      unlocked_at INTEGER NOT NULL)''');
+  }
+
   static Future<Store> open() async {
     final db = await openDatabase(
       p.join(await getDatabasesPath(), 'pesa.db'),
-      version: 4,
+      version: 5,
       onCreate: (db, _) async {
         await db.execute('''CREATE TABLE tx(
           id TEXT PRIMARY KEY, type TEXT NOT NULL, amount INTEGER NOT NULL,
@@ -31,6 +64,7 @@ class Store {
           category TEXT NOT NULL,
           party_label TEXT NOT NULL,
           updated_at INTEGER NOT NULL)''');
+        await _createTogetherTables(db);
       },
       onUpgrade: (db, from, to) async {
         if (from < 2) {
@@ -55,6 +89,9 @@ class Store {
             category TEXT NOT NULL,
             party_label TEXT NOT NULL,
             updated_at INTEGER NOT NULL)''');
+        }
+        if (from < 5) {
+          await _createTogetherTables(db);
         }
       },
     );
@@ -374,4 +411,155 @@ class Store {
   Future<void> set(String key, String value) => _db.insert(
       'meta', {'key': key, 'value': value},
       conflictAlgorithm: ConflictAlgorithm.replace);
+
+  // --- Goals / Wins (Elevate Together Phase 1) ---
+
+  Future<List<Goal>> goals({bool includeClosed = false}) async {
+    final rows = includeClosed
+        ? await _db.query('goal', orderBy: 'is_main DESC, updated_at DESC')
+        : await _db.query('goal',
+            where: 'closed = 0', orderBy: 'is_main DESC, updated_at DESC');
+    return [for (final r in rows) Goal.fromMap(r)];
+  }
+
+  Future<Goal?> goalById(String id) async {
+    final rows =
+        await _db.query('goal', where: 'id = ?', whereArgs: [id], limit: 1);
+    if (rows.isEmpty) return null;
+    return Goal.fromMap(rows.first);
+  }
+
+  Future<int> activeGoalCount() async {
+    final rows = await _db.rawQuery(
+        'SELECT COUNT(*) AS c FROM goal WHERE closed = 0');
+    return (rows.first['c'] as num).toInt();
+  }
+
+  Future<void> upsertGoal(Goal g) async {
+    await _db.insert('goal', g.toMap(),
+        conflictAlgorithm: ConflictAlgorithm.replace);
+  }
+
+  Future<void> setMainGoal(String id) async {
+    await _db.transaction((txn) async {
+      await txn.update('goal', {'is_main': 0});
+      await txn.update('goal', {'is_main': 1, 'updated_at': DateTime.now().millisecondsSinceEpoch},
+          where: 'id = ?', whereArgs: [id]);
+    });
+  }
+
+  Future<void> closeGoal(String id) async {
+    await _db.update(
+      'goal',
+      {
+        'closed': 1,
+        'is_main': 0,
+        'updated_at': DateTime.now().millisecondsSinceEpoch,
+      },
+      where: 'id = ?',
+      whereArgs: [id],
+    );
+  }
+
+  Future<void> deleteGoal(String id) async {
+    await _db.transaction((txn) async {
+      await txn.delete('goal_contribution', where: 'goal_id = ?', whereArgs: [id]);
+      await txn.delete('goal', where: 'id = ?', whereArgs: [id]);
+    });
+  }
+
+  Future<List<GoalContribution>> contributionsFor(String goalId) async {
+    final rows = await _db.query(
+      'goal_contribution',
+      where: 'goal_id = ?',
+      whereArgs: [goalId],
+      orderBy: 'time_ms DESC',
+    );
+    return [for (final r in rows) GoalContribution.fromMap(r)];
+  }
+
+  Future<int> contributedCents(String goalId) async {
+    final rows = await _db.rawQuery(
+      'SELECT COALESCE(SUM(amount_cents), 0) AS s FROM goal_contribution WHERE goal_id = ?',
+      [goalId],
+    );
+    return (rows.first['s'] as num).toInt();
+  }
+
+  Future<Map<String, int>> contributedCentsMap() async {
+    final rows = await _db.rawQuery(
+      'SELECT goal_id, COALESCE(SUM(amount_cents), 0) AS s FROM goal_contribution GROUP BY goal_id',
+    );
+    return {
+      for (final r in rows) r['goal_id'] as String: (r['s'] as num).toInt(),
+    };
+  }
+
+  Future<void> addContribution(GoalContribution c) async {
+    await _db.insert('goal_contribution', c.toMap(),
+        conflictAlgorithm: ConflictAlgorithm.replace);
+  }
+
+  Future<bool> hasContributionForTx(String goalId, String txId) async {
+    final rows = await _db.query(
+      'goal_contribution',
+      where: 'goal_id = ? AND tx_id = ?',
+      whereArgs: [goalId, txId],
+      limit: 1,
+    );
+    return rows.isNotEmpty;
+  }
+
+  Future<List<WinEvent>> winEvents({String? type, String? dayKey}) async {
+    String? where;
+    List<Object?>? args;
+    if (type != null && dayKey != null) {
+      where = 'type = ? AND day_key = ?';
+      args = [type, dayKey];
+    } else if (type != null) {
+      where = 'type = ?';
+      args = [type];
+    } else if (dayKey != null) {
+      where = 'day_key = ?';
+      args = [dayKey];
+    }
+    final rows = await _db.query('win_event',
+        where: where, whereArgs: args, orderBy: 'created_at DESC');
+    return [for (final r in rows) WinEvent.fromMap(r)];
+  }
+
+  Future<void> upsertWinEvent(WinEvent w) async {
+    await _db.insert('win_event', w.toMap(),
+        conflictAlgorithm: ConflictAlgorithm.replace);
+  }
+
+  Future<void> dismissWin(String id) async {
+    await _db.update('win_event', {'dismissed': 1},
+        where: 'id = ?', whereArgs: [id]);
+  }
+
+  Future<List<Achievement>> achievements() async {
+    final rows = await _db.query('achievement', orderBy: 'unlocked_at DESC');
+    return [for (final r in rows) Achievement.fromMap(r)];
+  }
+
+  Future<bool> hasBadge(String badgeKey) async {
+    final rows = await _db.query('achievement',
+        where: 'badge_key = ?', whereArgs: [badgeKey], limit: 1);
+    return rows.isNotEmpty;
+  }
+
+  Future<void> unlockBadge(String badgeKey) async {
+    if (await hasBadge(badgeKey)) return;
+    final now = DateTime.now().millisecondsSinceEpoch;
+    await _db.insert(
+      'achievement',
+      {
+        'id': 'ach-$badgeKey-$now',
+        'badge_key': badgeKey,
+        'unlocked_at': now,
+      },
+      conflictAlgorithm: ConflictAlgorithm.ignore,
+    );
+  }
 }

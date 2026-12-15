@@ -5,18 +5,22 @@ import 'package:flutter/services.dart';
 
 import 'db.dart';
 import 'gate.dart';
+import 'goals.dart';
 import 'insights.dart';
 import 'models.dart';
 import 'notify.dart';
 import 'parser.dart';
 import 'party_memory.dart';
 import 'pin_page.dart';
+import 'plan_tab.dart';
 import 'range_picker.dart';
 import 'simulation.dart';
 import 'splash.dart';
 import 'sync.dart';
 import 'theme.dart';
+import 'together_tab.dart';
 import 'updater.dart';
+import 'wins.dart';
 
 const _sms = MethodChannel('pesa/sms');
 const _events = MethodChannel('pesa/events');
@@ -103,11 +107,15 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
   BudgetPeriod _budgetPeriod = BudgetPeriod.week;
   DateSpan _span = DateSpan.forPreset(PeriodPreset.week);
   int _tab = 0;
+  PlanSegment _planSegment = PlanSegment.budgets;
   bool _busy = false;
   String _query = '';
   String? _expandedCategory;
   /// Activity filter: all | needs | in | out
   String _activityFilter = 'all';
+  List<Goal> _goals = [];
+  Map<String, int> _goalContributed = {};
+  WinEvent? _todaysWin;
 
   Store get store => widget.store;
   List<String> get _cats => categoriesWith(_customCats);
@@ -166,11 +174,36 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     final txs = await store.all();
     final budgets = await store.budgetMap(_budgetPeriod);
     final custom = await store.customCategories();
+    await syncGoalProgress(store, txs);
+    final weekBudgets = await store.budgetMap(BudgetPeriod.week);
+    await evaluateUnderBudgetWeek(store, txs, weekBudgets);
+    final win = await evaluateTodaysWin(store, txs);
+    await refreshStreak(store);
+    final goals = await store.goals(includeClosed: false);
+    final contributed = await store.contributedCentsMap();
+    await store.achievements();
+    WinEvent? showWin = win;
+    if (showWin != null && showWin.dismissed) showWin = null;
+    if (showWin == null) {
+      final today = await store.winEvents(
+          type: 'todays_win', dayKey: dayKeyOf(DateTime.now()));
+      if (today.isNotEmpty && !today.first.dismissed) showWin = today.first;
+    }
     if (!mounted) return;
     setState(() {
       _txs = txs;
       _budgets = budgets;
       _customCats = custom;
+      _goals = goals;
+      _goalContributed = contributed;
+      _todaysWin = showWin;
+    });
+  }
+
+  void _openPlan(PlanSegment segment) {
+    setState(() {
+      _tab = 2;
+      _planSegment = segment;
     });
   }
 
@@ -1361,6 +1394,21 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
             ),
           ),
           _needsPurposeBanner(pendingCount),
+          if (_todaysWin != null)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: TodaysWinChip(
+                  win: _todaysWin!,
+                  onTap: () => _openPlan(PlanSegment.goals),
+                  onDismiss: () async {
+                    await store.dismissWin(_todaysWin!.id);
+                    await _load();
+                  },
+                ),
+              ),
+            ),
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
             child: Row(children: [
@@ -1396,6 +1444,26 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
               ),
             ]),
           ),
+          if (_goals.any((g) => g.isMain))
+            MainGoalCard(
+              goal: _goals.firstWhere((g) => g.isMain),
+              contributed: _goalContributed[
+                      _goals.firstWhere((g) => g.isMain).id] ??
+                  0,
+              onTap: () async {
+                final g = _goals.firstWhere((g) => g.isMain);
+                await Navigator.of(context).push(
+                  MaterialPageRoute(
+                    builder: (_) => GoalDetailPage(
+                      store: store,
+                      goalId: g.id,
+                      txs: _txs,
+                    ),
+                  ),
+                );
+                await _load();
+              },
+            ),
           if (!empty) _cashFlowChart(r),
           if (empty)
             _glassCard(
@@ -1440,7 +1508,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
             _sectionCard(
               title: 'Where it goes',
               trailing: TextButton(
-                onPressed: () => setState(() => _tab = 2),
+                onPressed: () => _openPlan(PlanSegment.purposes),
                 child: Text('See all',
                     style: elevateBody(
                         size: 12,
@@ -1723,8 +1791,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
         ? 0
         : (top.value * 100 / r.spent).round();
 
-    return MistBackground(
-      child: ListView(
+    return ListView(
         padding: const EdgeInsets.only(bottom: 110),
         children: [
           _periodChips(),
@@ -1850,7 +1917,6 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
             ),
           ],
         ],
-      ),
     );
   }
 
@@ -1963,113 +2029,111 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
         ? 0.0
         : (usedOfBudgeted / totalBudget).clamp(0.0, 1.5);
 
-    return MistBackground(
-      child: ListView(
-        padding: const EdgeInsets.fromLTRB(16, 12, 16, 110),
-        children: [
-          Container(
-            padding: const EdgeInsets.all(4),
-            decoration: BoxDecoration(
-              color: PesaColors.surface,
-              borderRadius: BorderRadius.circular(18),
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 110),
+      children: [
+        Container(
+          padding: const EdgeInsets.all(4),
+          decoration: BoxDecoration(
+            color: PesaColors.surface,
+            borderRadius: BorderRadius.circular(18),
+          ),
+          child: Row(children: [
+            Expanded(child: _budgetToggle('Weekly', BudgetPeriod.week)),
+            Expanded(child: _budgetToggle('Monthly', BudgetPeriod.month)),
+          ]),
+        ),
+        const SizedBox(height: 14),
+        Container(
+          padding: const EdgeInsets.all(18),
+          decoration: _softCard,
+          child: Row(children: [
+            SizedBox(
+              width: 84,
+              height: 84,
+              child: CustomPaint(
+                painter: _RingPainter(
+                  progress: pct.clamp(0.0, 1.0),
+                  color: pct > 1
+                      ? PesaColors.coral
+                      : (pct >= 0.8
+                          ? PesaColors.amber
+                          : PesaColors.brand),
+                ),
+                child: Center(
+                  child: Text('${(pct * 100).round()}%',
+                      style: elevateTitle(size: 14)),
+                ),
+              ),
             ),
-            child: Row(children: [
-              Expanded(child: _budgetToggle('Weekly', BudgetPeriod.week)),
-              Expanded(child: _budgetToggle('Monthly', BudgetPeriod.month)),
-            ]),
-          ),
-          const SizedBox(height: 14),
-          Container(
-            padding: const EdgeInsets.all(18),
-            decoration: _softCard,
-            child: Row(children: [
-              SizedBox(
-                width: 84,
-                height: 84,
-                child: CustomPaint(
-                  painter: _RingPainter(
-                    progress: pct.clamp(0.0, 1.0),
-                    color: pct > 1
-                        ? PesaColors.coral
-                        : (pct >= 0.8
-                            ? PesaColors.amber
-                            : PesaColors.brand),
+            const SizedBox(width: 16),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    _budgetPeriod == BudgetPeriod.week
+                        ? 'Weekly budget used'
+                        : 'Monthly budget used',
+                    style: elevateBody(weight: FontWeight.w700),
                   ),
-                  child: Center(
-                    child: Text('${(pct * 100).round()}%',
-                        style: elevateTitle(size: 14)),
+                  const SizedBox(height: 6),
+                  Text(
+                    totalBudget == 0
+                        ? 'No budgets set yet'
+                        : pct > 1
+                            ? 'Over by ${ksh(usedOfBudgeted - totalBudget)}'
+                            : '${ksh(totalBudget - usedOfBudgeted)} remaining',
+                    style: elevateBody(
+                        size: 13, color: PesaColors.textMuted),
                   ),
+                ],
+              ),
+            ),
+          ]),
+        ),
+        const SizedBox(height: 12),
+        _sectionCard(
+          margin: EdgeInsets.zero,
+          title:
+              '${_budgetPeriod == BudgetPeriod.week ? 'Weekly' : 'Monthly'} budgets',
+          subtitle:
+              'Limits for ${_budgetPeriod == BudgetPeriod.week ? 'this week' : 'this month'}',
+          child: Column(children: [
+            if (_budgets.isEmpty)
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 12),
+                child: Text(
+                  'No budgets yet. Add one for a purpose you care about.',
+                  style: elevateBody(color: PesaColors.textMuted),
                 ),
               ),
-              const SizedBox(width: 16),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      _budgetPeriod == BudgetPeriod.week
-                          ? 'Weekly budget used'
-                          : 'Monthly budget used',
-                      style: elevateBody(weight: FontWeight.w700),
-                    ),
-                    const SizedBox(height: 6),
-                    Text(
-                      totalBudget == 0
-                          ? 'No budgets set yet'
-                          : pct > 1
-                              ? 'Over by ${ksh(usedOfBudgeted - totalBudget)}'
-                              : '${ksh(totalBudget - usedOfBudgeted)} remaining',
-                      style: elevateBody(
-                          size: 13, color: PesaColors.textMuted),
-                    ),
-                  ],
-                ),
-              ),
-            ]),
-          ),
-          const SizedBox(height: 12),
-          _sectionCard(
-            margin: EdgeInsets.zero,
-            title:
-                '${_budgetPeriod == BudgetPeriod.week ? 'Weekly' : 'Monthly'} budgets',
-            subtitle:
-                'Limits for ${_budgetPeriod == BudgetPeriod.week ? 'this week' : 'this month'}',
-            child: Column(children: [
-              if (_budgets.isEmpty)
-                Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 12),
-                  child: Text(
-                    'No budgets yet. Add one for a purpose you care about.',
-                    style: elevateBody(color: PesaColors.textMuted),
+            for (final e in _budgets.entries)
+              _categoryBar(
+                  e.key, r.byCategory[e.key] ?? 0, e.value, r.spent),
+            const SizedBox(height: 8),
+            SizedBox(
+              width: double.infinity,
+              child: FilledButton.icon(
+                onPressed: _setBudget,
+                style: FilledButton.styleFrom(
+                  backgroundColor: PesaColors.cta,
+                  foregroundColor: PesaColors.onCta,
+                  padding: const EdgeInsets.symmetric(vertical: 14),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(16),
                   ),
                 ),
-              for (final e in _budgets.entries)
-                _categoryBar(
-                    e.key, r.byCategory[e.key] ?? 0, e.value, r.spent),
-              const SizedBox(height: 8),
-              SizedBox(
-                width: double.infinity,
-                child: FilledButton.icon(
-                  onPressed: _setBudget,
-                  style: FilledButton.styleFrom(
-                    backgroundColor: PesaColors.cta,
-                    foregroundColor: PesaColors.onCta,
-                    padding: const EdgeInsets.symmetric(vertical: 14),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(16),
-                    ),
-                  ),
-                  icon: Icon(Icons.add),
-                  label: Text('Set a budget',
-                      style: elevateBody(
-                          weight: FontWeight.w800,
-                          color: PesaColors.onCta)),
-                ),
+                icon: Icon(Icons.add),
+                label: Text('Set a budget',
+                    style: elevateBody(
+                        weight: FontWeight.w800,
+                        color: PesaColors.onCta)),
               ),
-            ]),
-          ),
-        ],
-      ),
+            ),
+          ]),
+        ),
+      ],
     );
   }
 
@@ -2146,8 +2210,8 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
                     item(0, Icons.home_rounded, 'Home'),
                     item(1, Icons.bar_chart_rounded, 'Activity'),
                     const SizedBox(width: 56),
-                    item(2, Icons.grid_view_rounded, 'Categories'),
-                    item(3, Icons.pie_chart_rounded, 'Budgets'),
+                    item(2, Icons.flag_rounded, 'Plan'),
+                    item(3, Icons.people_alt_outlined, 'Together'),
                   ]),
                 ),
               ),
@@ -2236,8 +2300,20 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
       body: switch (_tab) {
         0 => _overview(),
         1 => _history(),
-        2 => _categoriesTab(),
-        _ => _budgetsTab(),
+        2 => PlanTab(
+            segment: _planSegment,
+            onSegment: (s) => setState(() => _planSegment = s),
+            budgets: _budgetsTab(),
+            purposes: _categoriesTab(),
+            goals: GoalsPanel(
+              goals: _goals,
+              contributed: _goalContributed,
+              store: store,
+              txs: _txs,
+              onChanged: () => _load(),
+            ),
+          ),
+        _ => const TogetherTab(),
       },
       bottomNavigationBar: _floatingNav(),
     );
