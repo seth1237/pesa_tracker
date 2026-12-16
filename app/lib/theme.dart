@@ -4,6 +4,10 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
 
+import 'design_tokens.dart';
+
+export 'design_tokens.dart';
+
 /// Active palette. Default is dark (native). Call [PesaColors.useDark] when toggling.
 class ElevatePalette {
   final bool isDark;
@@ -145,7 +149,7 @@ abstract final class PesaColors {
 }
 
 TextStyle elevateDisplay({
-  double size = 40,
+  double size = ElevateType.display,
   FontWeight weight = FontWeight.w700,
   Color? color,
   double height = 1.05,
@@ -159,7 +163,7 @@ TextStyle elevateDisplay({
     );
 
 TextStyle elevateTitle({
-  double size = 18,
+  double size = ElevateType.title,
   FontWeight weight = FontWeight.w700,
   Color? color,
 }) =>
@@ -172,7 +176,7 @@ TextStyle elevateTitle({
     );
 
 TextStyle elevateBody({
-  double size = 14,
+  double size = ElevateType.body,
   FontWeight weight = FontWeight.w500,
   Color? color,
   double height = 1.35,
@@ -186,7 +190,7 @@ TextStyle elevateBody({
     );
 
 TextStyle elevateLabel({
-  double size = 11,
+  double size = ElevateType.labelSm,
   FontWeight weight = FontWeight.w600,
   Color? color,
 }) =>
@@ -239,7 +243,124 @@ class GoldUnderline extends StatelessWidget {
   }
 }
 
-/// Frosted panel — adapts glass recipe for dark / light.
+/// Solid elevated surface for content cards (no blur behind text).
+class ElevateSurface extends StatelessWidget {
+  final Widget child;
+  final EdgeInsetsGeometry? padding;
+  final EdgeInsetsGeometry? margin;
+  final BorderRadius borderRadius;
+  final Color? color;
+  final Border? border;
+  final List<BoxShadow>? shadows;
+  final VoidCallback? onTap;
+
+  const ElevateSurface({
+    super.key,
+    required this.child,
+    this.padding,
+    this.margin,
+    this.borderRadius = const BorderRadius.all(Radius.circular(ElevateRadii.xl)),
+    this.color,
+    this.border,
+    this.shadows,
+    this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final dark = PesaColors.isDark;
+    final content = Container(
+      padding: padding ?? ElevateSpace.cardPad,
+      decoration: BoxDecoration(
+        color: color ?? PesaColors.surface,
+        borderRadius: borderRadius,
+        border: border ??
+            Border.all(
+              color: dark
+                  ? Colors.white.withValues(alpha: 0.06)
+                  : PesaColors.line,
+              width: 1,
+            ),
+        boxShadow: shadows ?? ElevateShadows.surface(dark, PesaColors.forest),
+      ),
+      child: child,
+    );
+    if (onTap == null) {
+      return Padding(padding: margin ?? EdgeInsets.zero, child: content);
+    }
+    return Padding(
+      padding: margin ?? EdgeInsets.zero,
+      child: ElevatePressable(
+        onPressed: onTap,
+        child: Material(
+          color: Colors.transparent,
+          borderRadius: borderRadius,
+          clipBehavior: Clip.antiAlias,
+          child: content,
+        ),
+      ),
+    );
+  }
+}
+
+/// Press scale feedback (transform only). Interruptible; respects reduced motion.
+class ElevatePressable extends StatefulWidget {
+  final Widget child;
+  final VoidCallback? onPressed;
+  final double scale;
+  final String? semanticLabel;
+  final bool enabled;
+
+  const ElevatePressable({
+    super.key,
+    required this.child,
+    this.onPressed,
+    this.scale = ElevateMotion.pressScale,
+    this.semanticLabel,
+    this.enabled = true,
+  });
+
+  @override
+  State<ElevatePressable> createState() => _ElevatePressableState();
+}
+
+class _ElevatePressableState extends State<ElevatePressable> {
+  bool _down = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final reduce = ElevateMotion.reduce(context);
+    final enabled = widget.enabled && widget.onPressed != null;
+    Widget child = AnimatedScale(
+      scale: _down && enabled && !reduce ? widget.scale : 1,
+      duration: ElevateMotion.d(context, ElevateMotion.press),
+      curve: Curves.easeOut,
+      child: widget.child,
+    );
+    if (widget.semanticLabel != null) {
+      child = Semantics(
+        button: true,
+        enabled: enabled,
+        label: widget.semanticLabel,
+        child: child,
+      );
+    }
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTapDown: enabled ? (_) => setState(() => _down = true) : null,
+      onTapUp: enabled
+          ? (_) {
+              setState(() => _down = false);
+              widget.onPressed?.call();
+            }
+          : null,
+      onTapCancel: enabled ? () => setState(() => _down = false) : null,
+      child: child,
+    );
+  }
+}
+
+/// Frosted panel — use only for floating nav / chrome, not content body text.
 class GlassPanel extends StatelessWidget {
   final Widget child;
   final EdgeInsetsGeometry? padding;
@@ -256,7 +377,7 @@ class GlassPanel extends StatelessWidget {
     required this.child,
     this.padding,
     this.margin,
-    this.borderRadius = const BorderRadius.all(Radius.circular(22)),
+    this.borderRadius = const BorderRadius.all(Radius.circular(ElevateRadii.xl)),
     this.blur = 18,
     this.opacity,
     this.tint,
@@ -273,15 +394,7 @@ class GlassPanel extends StatelessWidget {
       margin: margin,
       decoration: BoxDecoration(
         borderRadius: borderRadius,
-        boxShadow: shadows ??
-            [
-              BoxShadow(
-                color: (dark ? Colors.black : PesaColors.forest)
-                    .withValues(alpha: dark ? 0.35 : 0.06),
-                blurRadius: dark ? 20 : 28,
-                offset: const Offset(0, 10),
-              ),
-            ],
+        boxShadow: shadows ?? ElevateShadows.nav(dark, PesaColors.forest),
       ),
       child: ClipRRect(
         borderRadius: borderRadius,
@@ -317,6 +430,158 @@ class GlassPanel extends StatelessWidget {
             child: child,
           ),
         ),
+      ),
+    );
+  }
+}
+
+/// Layout-matched loading placeholder (opacity pulse only).
+class ElevateSkeleton extends StatefulWidget {
+  final double height;
+  final double? width;
+  final BorderRadius? borderRadius;
+
+  const ElevateSkeleton({
+    super.key,
+    required this.height,
+    this.width,
+    this.borderRadius,
+  });
+
+  @override
+  State<ElevateSkeleton> createState() => _ElevateSkeletonState();
+}
+
+class _ElevateSkeletonState extends State<ElevateSkeleton>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _c;
+  bool _started = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _c = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 1100),
+    );
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_started) return;
+    _started = true;
+    if (ElevateMotion.reduce(context)) {
+      _c.value = 0.55;
+    } else {
+      _c.repeat(reverse: true);
+    }
+  }
+
+  @override
+  void dispose() {
+    _c.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AnimatedBuilder(
+      animation: _c,
+      builder: (_, __) {
+        final t = ElevateMotion.reduce(context) ? 0.55 : 0.35 + _c.value * 0.35;
+        return Opacity(
+          opacity: t,
+          child: Container(
+            width: widget.width,
+            height: widget.height,
+            decoration: BoxDecoration(
+              color: PesaColors.surface2,
+              borderRadius: widget.borderRadius ?? ElevateRadii.mdAll,
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
+
+class ElevateEmptyState extends StatelessWidget {
+  final IconData icon;
+  final String title;
+  final String? body;
+  final Widget? action;
+
+  const ElevateEmptyState({
+    super.key,
+    required this.icon,
+    required this.title,
+    this.body,
+    this.action,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return ElevateSurface(
+      padding: const EdgeInsets.symmetric(
+        horizontal: ElevateSpace.lg,
+        vertical: ElevateSpace.xl,
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(icon, size: 36, color: PesaColors.brand),
+          const SizedBox(height: ElevateSpace.sm),
+          Text(title, style: elevateTitle(size: ElevateType.titleSm), textAlign: TextAlign.center),
+          if (body != null) ...[
+            const SizedBox(height: ElevateSpace.xs),
+            Text(
+              body!,
+              style: elevateBody(color: PesaColors.textMuted),
+              textAlign: TextAlign.center,
+            ),
+          ],
+          if (action != null) ...[
+            const SizedBox(height: ElevateSpace.md),
+            action!,
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+class ElevateErrorBanner extends StatelessWidget {
+  final String message;
+  final VoidCallback? onRetry;
+
+  const ElevateErrorBanner({
+    super.key,
+    required this.message,
+    this.onRetry,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return ElevateSurface(
+      padding: const EdgeInsets.all(ElevateSpace.sm),
+      border: Border.all(color: PesaColors.coral.withValues(alpha: 0.45)),
+      child: Row(
+        children: [
+          Icon(Icons.error_outline, color: PesaColors.coral, size: 22),
+          const SizedBox(width: ElevateSpace.xs),
+          Expanded(
+            child: Text(
+              message,
+              style: elevateBody(size: ElevateType.label, color: PesaColors.text),
+            ),
+          ),
+          if (onRetry != null)
+            TextButton(
+              onPressed: onRetry,
+              child: const Text('Retry'),
+            ),
+        ],
       ),
     );
   }
@@ -482,63 +747,99 @@ ThemeData buildPesaTheme({required bool dark}) {
       secondaryLabelStyle:
           _jakarta(size: 14, weight: FontWeight.w700, color: p.onChipSelected),
       side: BorderSide.none,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(ElevateRadii.pill)),
     ),
     dialogTheme: DialogThemeData(
       backgroundColor: p.surface,
       titleTextStyle: _jakarta(
-          size: 18,
+          size: ElevateType.title,
           weight: FontWeight.w700,
           color: p.text,
           height: 1.2,
           letterSpacing: -0.2),
       contentTextStyle:
-          _jakarta(size: 14, weight: FontWeight.w500, color: p.text),
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(28)),
+          _jakarta(size: ElevateType.body, weight: FontWeight.w500, color: p.text),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(ElevateRadii.pill)),
     ),
     bottomSheetTheme: BottomSheetThemeData(
       backgroundColor: p.surface,
       surfaceTintColor: Colors.transparent,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
-      ),
+      modalElevation: 0,
+      shape: const RoundedRectangleBorder(borderRadius: ElevateRadii.sheetTop),
+      showDragHandle: true,
+      dragHandleColor: p.textMuted.withValues(alpha: 0.45),
     ),
     filledButtonTheme: FilledButtonThemeData(
       style: FilledButton.styleFrom(
         backgroundColor: p.cta,
         foregroundColor: p.onCta,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+        disabledBackgroundColor: p.surface2,
+        disabledForegroundColor: p.textMuted,
+        minimumSize: ElevateTouch.minSize,
+        shape: RoundedRectangleBorder(borderRadius: ElevateRadii.mdAll),
+      ),
+    ),
+    outlinedButtonTheme: OutlinedButtonThemeData(
+      style: OutlinedButton.styleFrom(
+        foregroundColor: p.text,
+        minimumSize: ElevateTouch.minSize,
+        side: BorderSide(color: p.line),
+        shape: RoundedRectangleBorder(borderRadius: ElevateRadii.mdAll),
+      ),
+    ),
+    textButtonTheme: TextButtonThemeData(
+      style: TextButton.styleFrom(
+        foregroundColor: p.brand,
+        minimumSize: const Size(ElevateTouch.min, 40),
+      ),
+    ),
+    iconButtonTheme: IconButtonThemeData(
+      style: IconButton.styleFrom(
+        foregroundColor: p.brand,
+        minimumSize: ElevateTouch.minSize,
+        tapTargetSize: MaterialTapTargetSize.padded,
       ),
     ),
     inputDecorationTheme: InputDecorationTheme(
       filled: true,
       fillColor: p.surface2,
-      hintStyle: _jakarta(size: 14, weight: FontWeight.w500, color: p.textMuted),
+      hintStyle: _jakarta(size: ElevateType.body, weight: FontWeight.w500, color: p.textMuted),
       labelStyle:
-          _jakarta(size: 14, weight: FontWeight.w500, color: p.textMuted),
+          _jakarta(size: ElevateType.body, weight: FontWeight.w500, color: p.textMuted),
+      contentPadding: const EdgeInsets.symmetric(
+        horizontal: ElevateSpace.md,
+        vertical: ElevateSpace.sm,
+      ),
       border: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(14),
+        borderRadius: ElevateRadii.mdAll,
         borderSide: BorderSide(color: p.line),
       ),
       enabledBorder: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(14),
+        borderRadius: ElevateRadii.mdAll,
         borderSide: BorderSide(color: p.line),
       ),
       focusedBorder: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(14),
+        borderRadius: ElevateRadii.mdAll,
         borderSide: BorderSide(color: p.brand, width: 1.4),
+      ),
+      errorBorder: OutlineInputBorder(
+        borderRadius: ElevateRadii.mdAll,
+        borderSide: BorderSide(color: p.coral),
       ),
     ),
     snackBarTheme: SnackBarThemeData(
       backgroundColor: dark ? p.surface2 : p.forest,
       contentTextStyle: _jakarta(
-          size: 14,
+          size: ElevateType.body,
           weight: FontWeight.w500,
           color: dark ? p.text : Colors.white),
       behavior: SnackBarBehavior.floating,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+      shape: RoundedRectangleBorder(borderRadius: ElevateRadii.mdAll),
     ),
     dividerColor: p.line,
+    focusColor: p.brand.withValues(alpha: 0.18),
+    highlightColor: p.brand.withValues(alpha: 0.08),
+    splashColor: p.brand.withValues(alpha: 0.12),
   );
 }
 
