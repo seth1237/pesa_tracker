@@ -5,6 +5,7 @@ const path = require('node:path');
 const { Pool } = require('pg');
 const { handlePartners } = require('./partners');
 const { handleRooms } = require('./rooms');
+const { smtpConfigured } = require('./mail');
 
 /** Load KEY=VALUE lines from a .env file without adding a dependency. */
 function loadEnvFile(file) {
@@ -22,7 +23,10 @@ function loadEnvFile(file) {
     ) {
       val = val.slice(1, -1);
     }
-    if (process.env[key] === undefined) process.env[key] = val;
+    // Fill missing OR empty values so PM2's empty SMTP_* placeholders
+    // do not block reading the real .env after restart.
+    const cur = process.env[key];
+    if (cur === undefined || cur === '') process.env[key] = val;
   }
 }
 
@@ -234,6 +238,7 @@ function createServer(pool, legacyToken) {
         ok: true,
         appVersion: ver?.version ?? null,
         appVersionCode: ver?.versionCode ?? null,
+        smtpConfigured: smtpConfigured(),
       });
     }
 

@@ -532,9 +532,14 @@ Future<Partnership?> showPartnerInviteSheet(
                   mailed
                       ? (emailSent
                           ? 'Email sent to ${created!.inviteEmail}. You can also share the code below.'
-                          : 'Invite created. Email could not be sent${emailError != null ? ': $emailError' : ''}. Share the code instead.')
+                          : 'Invite created, but the email did not send${emailError != null && emailError!.isNotEmpty ? ' ($emailError)' : ''}. Copy the link below and share it manually, or ask the server admin to check SMTP.')
                       : 'Share this code or link. It expires in 7 days.',
-                  style: elevateBody(size: 12, color: PesaColors.textMuted),
+                  style: elevateBody(
+                    size: 12,
+                    color: mailed && !emailSent
+                        ? PesaColors.coral
+                        : PesaColors.textMuted,
+                  ),
                 ),
                 const SizedBox(height: 14),
                 SelectableText(created!.inviteCode,
