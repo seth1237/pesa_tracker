@@ -33,7 +33,8 @@ function transporter() {
 }
 
 /**
- * Send a partner invite email. Returns { sent: boolean, error?: string }.
+ * Send a partner/room invite email. Returns { sent: boolean, error?: string }.
+ * kind: 'partner' | 'room'
  */
 async function sendPartnerInviteEmail({
   to,
@@ -41,6 +42,7 @@ async function sendPartnerInviteEmail({
   inviteCode,
   inviteLink,
   sharingLevel,
+  kind = 'partner',
 }) {
   const tx = transporter();
   if (!tx) {
@@ -52,42 +54,57 @@ async function sendPartnerInviteEmail({
       : sharingLevel === 1
         ? 'Weekly summary'
         : 'Progress';
-  const who = inviterEmail || 'A friend';
-  const subject = `${who} invited you to be an Elevate partner`;
+  const who = inviterEmail || 'Someone on Elevate';
+  const isRoom = kind === 'room';
+  const subject = isRoom
+    ? `${who} invited you to an Elevate savings room`
+    : `${who} invited you to be an Elevate partner`;
+  const where = isRoom
+    ? 'Open Elevate → Together → Rooms → Join, then paste the code.'
+    : 'Open Elevate → Together → Partners → Join, then paste the code.';
   const text = [
-    `${who} invited you to Elevate Together as a partner.`,
+    isRoom
+      ? `${who} invited you to an Elevate Together savings room.`
+      : `${who} invited you to Elevate Together as a partner.`,
     '',
-    `Sharing level: ${levelLabel}`,
+    ...(isRoom ? [] : [`Sharing level: ${levelLabel}`]),
     `Invite code: ${inviteCode}`,
     `Join link: ${inviteLink}`,
     '',
-    'Open Elevate → Together → Partners → Join, then paste the code.',
+    where,
     'Payees, balances and individual payments are never shared.',
     '',
     'This invite expires in 7 days.',
+    '',
+    '— ElevateApp · system@elevatehub.co.ke',
   ].join('\n');
   const html = `
-    <div style="font-family:system-ui,sans-serif;line-height:1.5;color:#1a1a1a">
-      <p><strong>${escapeHtml(who)}</strong> invited you to Elevate Together as a partner.</p>
-      <p>Sharing level: <strong>${escapeHtml(levelLabel)}</strong></p>
+    <div style="font-family:system-ui,sans-serif;line-height:1.5;color:#1a1a1a;max-width:520px">
+      <p><strong>${escapeHtml(who)}</strong> invited you to Elevate Together${isRoom ? ' (savings room)' : ' as a partner'}.</p>
+      ${isRoom ? '' : `<p>Sharing level: <strong>${escapeHtml(levelLabel)}</strong></p>`}
       <p style="font-size:22px;letter-spacing:0.08em"><strong>${escapeHtml(inviteCode)}</strong></p>
       <p><a href="${escapeAttr(inviteLink)}">Open invite link</a></p>
       <p style="color:#555;font-size:14px">
-        In the app: Together → Partners → Join, then paste the code.<br/>
+        ${escapeHtml(where)}<br/>
         Payees, balances and individual payments are never shared.<br/>
         This invite expires in 7 days.
       </p>
+      <p style="color:#888;font-size:12px">ElevateApp · system@elevatehub.co.ke</p>
     </div>
   `;
   try {
-    await tx.sendMail({
+    const info = await tx.sendMail({
       from: fromHeader(),
       to,
+      replyTo: process.env.SMTP_FROM || process.env.SMTP_USER,
       subject,
       text,
       html,
     });
-    return { sent: true };
+    console.log(
+      `SMTP invite sent kind=${kind} to=${to} id=${info.messageId || ''} response=${info.response || ''}`,
+    );
+    return { sent: true, messageId: info.messageId || null };
   } catch (e) {
     console.error('SMTP invite send failed:', e.message);
     return { sent: false, error: e.message || 'Email failed' };

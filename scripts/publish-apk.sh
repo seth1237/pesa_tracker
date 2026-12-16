@@ -40,7 +40,7 @@ cat > "$RELEASES/version.json" <<EOF
   "url": "$PUBLIC_BASE/app/download/$NAME",
   "sha256": "$SHA",
   "size": $SIZE,
-  "notes": "Elevate $VERSION"
+  "notes": "Elevate $VERSION — Partners invites + email, Rooms, biometrics, new brand"
 }
 EOF
 

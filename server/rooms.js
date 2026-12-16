@@ -186,6 +186,7 @@ async function handleRooms(req, res, { pool, auth, url, send, readJson }) {
           inviteCode: code,
           inviteLink: roomInviteLink(code),
           sharingLevel: 0,
+          kind: 'room',
         });
         emailSent = Boolean(mail.sent);
       }
