@@ -1,8 +1,8 @@
 {
-  "version": "1.1.4",
-  "versionCode": 14,
-  "url": "https://pesa.codewithseth.co.ke/app/download/elevate-1.1.4.apk",
-  "sha256": "954abe4e75d1749dcb7674ad3f44669983199f64080d3501c541d3d0b75c145d",
-  "size": 21898855,
-  "notes": "Elevate 1.1.4 — Partners invites + email, Rooms, biometrics, new brand icon"
+  "version": "1.1.5",
+  "versionCode": 15,
+  "url": "https://pesa.codewithseth.co.ke/app/download/elevate-1.1.5.apk",
+  "sha256": "f660069b680633680e4efe05cc3d11f95c06d825160cea6e495e423242d9a38a",
+  "size": 23013055,
+  "notes": "Elevate 1.1.5 — Apple-craft UI polish, tokens, accessibility, motion"
 }
