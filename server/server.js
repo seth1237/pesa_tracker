@@ -3,6 +3,8 @@ const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 const { Pool } = require('pg');
+const { handlePartners } = require('./partners');
+const { handleRooms } = require('./rooms');
 
 /** Load KEY=VALUE lines from a .env file without adding a dependency. */
 function loadEnvFile(file) {
@@ -210,7 +212,7 @@ function createServer(pool, legacyToken) {
         'content-type': 'application/json',
         'access-control-allow-origin': '*',
         'access-control-allow-headers': 'authorization, content-type',
-        'access-control-allow-methods': 'GET, POST, OPTIONS',
+        'access-control-allow-methods': 'GET, POST, PATCH, DELETE, OPTIONS',
       });
       res.end(JSON.stringify(body));
     };
@@ -219,7 +221,7 @@ function createServer(pool, legacyToken) {
       res.writeHead(204, {
         'access-control-allow-origin': '*',
         'access-control-allow-headers': 'authorization, content-type',
-        'access-control-allow-methods': 'GET, POST, OPTIONS',
+        'access-control-allow-methods': 'GET, POST, PATCH, DELETE, OPTIONS',
       });
       return res.end();
     }
@@ -325,6 +327,32 @@ function createServer(pool, legacyToken) {
           return send(200, await syncLegacy(pool, since, changes));
         }
         return send(200, await syncForUser(pool, auth.userId, since, changes));
+      }
+
+      {
+        const auth = await resolveAuth(req.headers.authorization);
+        const handled = await handlePartners(req, res, {
+          pool,
+          auth,
+          url,
+          send,
+          readJson,
+        });
+        // partners.js returns false only when the path is not under /partners;
+        // successful handlers often `return send(...)` (undefined).
+        if (handled !== false) return;
+      }
+
+      {
+        const auth = await resolveAuth(req.headers.authorization);
+        const handled = await handleRooms(req, res, {
+          pool,
+          auth,
+          url,
+          send,
+          readJson,
+        });
+        if (handled !== false) return;
       }
 
       return send(404, { error: 'not found' });

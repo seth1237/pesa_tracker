@@ -1,11 +1,30 @@
 import 'package:flutter/material.dart';
 
+import 'auth.dart';
+import 'db.dart';
+import 'models.dart';
+import 'partners.dart';
+import 'partners_ui.dart';
+import 'rooms_ui.dart';
 import 'theme.dart';
 
 enum TogetherSegment { partners, rooms }
 
 class TogetherTab extends StatefulWidget {
-  const TogetherTab({super.key});
+  final Store store;
+  final List<Tx> txs;
+  final List<Goal> goals;
+  final Map<String, int> contributed;
+  final VoidCallback? onOpenAccount;
+
+  const TogetherTab({
+    super.key,
+    required this.store,
+    required this.txs,
+    required this.goals,
+    required this.contributed,
+    this.onOpenAccount,
+  });
 
   @override
   State<TogetherTab> createState() => _TogetherTabState();
@@ -17,80 +36,35 @@ class _TogetherTabState extends State<TogetherTab> {
   @override
   Widget build(BuildContext context) {
     return MistBackground(
-      child: ListView(
-        padding: const EdgeInsets.fromLTRB(16, 8, 16, 110),
+      child: Column(
         children: [
-          Container(
-            padding: const EdgeInsets.all(4),
-            decoration: BoxDecoration(
-              color: PesaColors.surface,
-              borderRadius: BorderRadius.circular(18),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
+            child: Container(
+              padding: const EdgeInsets.all(4),
+              decoration: BoxDecoration(
+                color: PesaColors.surface,
+                borderRadius: BorderRadius.circular(18),
+              ),
+              child: Row(children: [
+                _toggle('Partners', TogetherSegment.partners),
+                _toggle('Rooms', TogetherSegment.rooms),
+              ]),
             ),
-            child: Row(children: [
-              _toggle('Partners', TogetherSegment.partners),
-              _toggle('Rooms', TogetherSegment.rooms),
-            ]),
           ),
-          const SizedBox(height: 28),
-          GlassPanel(
-            margin: EdgeInsets.zero,
-            padding: const EdgeInsets.symmetric(vertical: 40, horizontal: 24),
-            child: Column(
-              children: [
-                Icon(
-                  _seg == TogetherSegment.partners
-                      ? Icons.people_outline_rounded
-                      : Icons.groups_2_outlined,
-                  size: 44,
-                  color: PesaColors.brand.withValues(alpha: 0.7),
-                ),
-                const SizedBox(height: 16),
-                Text(
-                  _seg == TogetherSegment.partners
-                      ? 'Partners'
-                      : 'Rooms',
-                  style: elevateTitle(size: 20),
-                ),
-                const SizedBox(height: 8),
-                Text(
-                  _seg == TogetherSegment.partners
-                      ? 'Share goals and cheer each other on. Partner invites arrive in a later update.'
-                      : 'Join savings rooms and friendly leaderboards. Coming soon.',
-                  textAlign: TextAlign.center,
-                  style: elevateBody(size: 13, color: PesaColors.textMuted),
-                ),
-                const SizedBox(height: 20),
-                FilledButton(
-                  onPressed: () {
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      SnackBar(
-                        content: Text(
-                          _seg == TogetherSegment.partners
-                              ? 'Partners coming soon'
-                              : 'Rooms coming soon',
-                        ),
-                      ),
-                    );
-                  },
-                  style: FilledButton.styleFrom(
-                    backgroundColor: PesaColors.cta,
-                    foregroundColor: PesaColors.onCta,
-                    padding: const EdgeInsets.symmetric(
-                        horizontal: 24, vertical: 14),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(16),
-                    ),
+          Expanded(
+            child: _seg == TogetherSegment.partners
+                ? PartnersPanel(
+                    store: widget.store,
+                    txs: widget.txs,
+                    goals: widget.goals,
+                    contributed: widget.contributed,
+                    onSignedOutHint: widget.onOpenAccount,
+                  )
+                : RoomsPanel(
+                    store: widget.store,
+                    onSignedOutHint: widget.onOpenAccount,
                   ),
-                  child: Text(
-                    _seg == TogetherSegment.partners
-                        ? 'Invite a partner'
-                        : 'Browse rooms',
-                    style: elevateBody(
-                        weight: FontWeight.w800, color: PesaColors.onCta),
-                  ),
-                ),
-              ],
-            ),
           ),
         ],
       ),
@@ -121,4 +95,26 @@ class _TogetherTabState extends State<TogetherTab> {
       ),
     );
   }
+}
+
+/// Opens Sharing centre if signed in.
+Future<void> openSharingCentre(BuildContext context, Store store) async {
+  final session = await loadSession(store);
+  if (session == null) {
+    if (context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Sign in to manage sharing.')),
+      );
+    }
+    return;
+  }
+  if (!context.mounted) return;
+  await Navigator.of(context).push(
+    MaterialPageRoute(
+      builder: (_) => SharingCentrePage(
+        store: store,
+        api: PartnersApi(store),
+      ),
+    ),
+  );
 }

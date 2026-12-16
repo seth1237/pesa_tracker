@@ -42,10 +42,57 @@ class Store {
       unlocked_at INTEGER NOT NULL)''');
   }
 
+  static Future<void> _createPartnerCacheTables(Database db) async {
+    await db.execute('''CREATE TABLE IF NOT EXISTS partnership_cache(
+      id TEXT PRIMARY KEY,
+      status TEXT NOT NULL,
+      sharing_level INTEGER NOT NULL,
+      invite_code TEXT NOT NULL,
+      invite_link TEXT NOT NULL,
+      invite_email TEXT,
+      peer_name TEXT NOT NULL,
+      peer_email TEXT,
+      role TEXT NOT NULL,
+      snapshot_json TEXT,
+      expires_at TEXT,
+      accepted_at TEXT,
+      updated_at INTEGER NOT NULL)''');
+    await db.execute('''CREATE TABLE IF NOT EXISTS partner_reaction_cache(
+      id TEXT PRIMARY KEY,
+      partnership_id TEXT NOT NULL,
+      kind TEXT NOT NULL,
+      body_key TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      seen INTEGER NOT NULL DEFAULT 0)''');
+  }
+
+  static Future<void> _createRoomCacheTables(Database db) async {
+    await db.execute('''CREATE TABLE IF NOT EXISTS room_cache(
+      id TEXT PRIMARY KEY,
+      name TEXT NOT NULL,
+      visibility TEXT NOT NULL,
+      target_cents INTEGER NOT NULL,
+      total_cents INTEGER NOT NULL,
+      member_count INTEGER NOT NULL,
+      invite_code TEXT NOT NULL,
+      invite_link TEXT NOT NULL,
+      my_role TEXT,
+      status TEXT NOT NULL,
+      updated_at INTEGER NOT NULL)''');
+    await db.execute('''CREATE TABLE IF NOT EXISTS room_message_cache(
+      id TEXT PRIMARY KEY,
+      room_id TEXT NOT NULL,
+      user_id TEXT NOT NULL,
+      display_name TEXT NOT NULL,
+      body TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      is_me INTEGER NOT NULL DEFAULT 0)''');
+  }
+
   static Future<Store> open() async {
     final db = await openDatabase(
       p.join(await getDatabasesPath(), 'pesa.db'),
-      version: 5,
+      version: 7,
       onCreate: (db, _) async {
         await db.execute('''CREATE TABLE tx(
           id TEXT PRIMARY KEY, type TEXT NOT NULL, amount INTEGER NOT NULL,
@@ -65,6 +112,8 @@ class Store {
           party_label TEXT NOT NULL,
           updated_at INTEGER NOT NULL)''');
         await _createTogetherTables(db);
+        await _createPartnerCacheTables(db);
+        await _createRoomCacheTables(db);
       },
       onUpgrade: (db, from, to) async {
         if (from < 2) {
@@ -92,6 +141,12 @@ class Store {
         }
         if (from < 5) {
           await _createTogetherTables(db);
+        }
+        if (from < 6) {
+          await _createPartnerCacheTables(db);
+        }
+        if (from < 7) {
+          await _createRoomCacheTables(db);
         }
       },
     );
@@ -560,6 +615,73 @@ class Store {
         'unlocked_at': now,
       },
       conflictAlgorithm: ConflictAlgorithm.ignore,
+    );
+  }
+
+  // --- Partners local cache ---
+
+  Future<void> replacePartnershipCache(List<Map<String, Object?>> rows) async {
+    await _db.transaction((txn) async {
+      await txn.delete('partnership_cache');
+      for (final r in rows) {
+        await txn.insert('partnership_cache', r,
+            conflictAlgorithm: ConflictAlgorithm.replace);
+      }
+    });
+  }
+
+  Future<List<Map<String, Object?>>> partnershipCacheRows() async {
+    return _db.query('partnership_cache', orderBy: 'updated_at DESC');
+  }
+
+  Future<void> upsertPartnerReactionCache(List<Map<String, Object?>> rows) async {
+    for (final r in rows) {
+      await _db.insert('partner_reaction_cache', r,
+          conflictAlgorithm: ConflictAlgorithm.ignore);
+    }
+  }
+
+  Future<List<Map<String, Object?>>> unseenPartnerReactions() async {
+    return _db.query(
+      'partner_reaction_cache',
+      where: 'seen = 0',
+      orderBy: 'created_at ASC',
+    );
+  }
+
+  Future<void> markPartnerReactionsSeen() async {
+    await _db.update('partner_reaction_cache', {'seen': 1});
+  }
+
+  // --- Rooms local cache ---
+
+  Future<void> replaceRoomCache(List<Map<String, Object?>> rows) async {
+    await _db.transaction((txn) async {
+      await txn.delete('room_cache');
+      for (final r in rows) {
+        await txn.insert('room_cache', r,
+            conflictAlgorithm: ConflictAlgorithm.replace);
+      }
+    });
+  }
+
+  Future<List<Map<String, Object?>>> roomCacheRows() async {
+    return _db.query('room_cache', orderBy: 'updated_at DESC');
+  }
+
+  Future<void> upsertRoomMessageCache(List<Map<String, Object?>> rows) async {
+    for (final r in rows) {
+      await _db.insert('room_message_cache', r,
+          conflictAlgorithm: ConflictAlgorithm.replace);
+    }
+  }
+
+  Future<List<Map<String, Object?>>> roomMessageCache(String roomId) async {
+    return _db.query(
+      'room_message_cache',
+      where: 'room_id = ?',
+      whereArgs: [roomId],
+      orderBy: 'created_at ASC',
     );
   }
 }

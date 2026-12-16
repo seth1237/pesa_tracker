@@ -18,6 +18,8 @@ import 'simulation.dart';
 import 'splash.dart';
 import 'sync.dart';
 import 'theme.dart';
+import 'biometrics.dart';
+import 'partners.dart';
 import 'together_tab.dart';
 import 'updater.dart';
 import 'wins.dart';
@@ -198,6 +200,19 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
       _goalContributed = contributed;
       _todaysWin = showWin;
     });
+    unawaited(syncPartnerSnapshots(store, txs, goals, contributed));
+    unawaited(_syncPartnerInbox());
+  }
+
+  Future<void> _syncPartnerInbox() async {
+    final n = await syncPartnerInbox(store);
+    if (n <= 0) return;
+    final unseen = await store.unseenPartnerReactions();
+    if (unseen.isEmpty) return;
+    final cheers = unseen.where((r) => r['kind'] == 'cheer').length;
+    final nudges = unseen.where((r) => r['kind'] == 'nudge').length;
+    await notifyPartnerSocial(cheers: cheers, nudges: nudges);
+    await store.markPartnerReactionsSeen();
   }
 
   void _openPlan(PlanSegment segment) {
@@ -670,12 +685,15 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     final email = await store.get('email') ?? '—';
     final url = await store.get('url') ?? '—';
     final info = await currentPackageInfo();
+    final bioSupported = await deviceSupportsBiometrics();
+    var bioOn = await biometricUnlockEnabled(store);
     if (!mounted) return;
     await showDialog<void>(
       context: context,
       builder: (c) {
         final dark = elevateAppKey.currentState?.isDark ?? PesaColors.isDark;
-        return AlertDialog(
+        return StatefulBuilder(builder: (c, setLocal) {
+          return AlertDialog(
           backgroundColor: PesaColors.surface,
           title: Text('Account', style: elevateTitle(size: 20)),
           content: Column(
@@ -697,7 +715,36 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
                 'Sync runs when you are online.',
                 style: elevateBody(size: 12, color: PesaColors.textMuted),
               ),
-              const SizedBox(height: 16),
+              const SizedBox(height: 8),
+              TextButton(
+                onPressed: () async {
+                  Navigator.pop(c);
+                  await openSharingCentre(context, store);
+                },
+                child: Text('Sharing centre',
+                    style: elevateBody(
+                        weight: FontWeight.w700, color: PesaColors.brand)),
+              ),
+              if (bioSupported) ...[
+                const SizedBox(height: 4),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: Text('Unlock with fingerprint',
+                      style: elevateBody(weight: FontWeight.w700)),
+                  subtitle: Text(
+                    'PIN stays as backup',
+                    style: elevateBody(size: 12, color: PesaColors.textMuted),
+                  ),
+                  value: bioOn,
+                  activeThumbColor: PesaColors.onCta,
+                  activeTrackColor: PesaColors.cta,
+                  onChanged: (v) async {
+                    await setBiometricUnlockEnabled(store, v);
+                    setLocal(() => bioOn = v);
+                  },
+                ),
+              ],
+              const SizedBox(height: 8),
               SwitchListTile(
                 contentPadding: EdgeInsets.zero,
                 title: Text('Dark mode',
@@ -758,6 +805,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
             ),
           ],
         );
+        });
       },
     );
   }
@@ -2251,21 +2299,14 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
       extendBody: true,
       appBar: AppBar(
         backgroundColor: Colors.transparent,
-        title: Row(children: [
-          Container(
-            width: 28,
-            height: 28,
-            margin: const EdgeInsets.only(right: 8),
-            decoration: BoxDecoration(
-              shape: BoxShape.circle,
-              color: PesaColors.brand.withValues(alpha: 0.15),
-            ),
-            child: Icon(Icons.north_east_rounded,
-                size: 16, color: PesaColors.brand),
-          ),
-          Text('elevate',
+        title: Image.asset(
+          'assets/brand/dashboard_header.png',
+          height: 36,
+          fit: BoxFit.contain,
+          alignment: Alignment.centerLeft,
+          errorBuilder: (_, __, ___) => Text('elevate',
               style: elevateTitle(size: 20, color: PesaColors.brand)),
-        ]),
+        ),
         actions: [
           _roundAction(
             icon: PesaColors.isDark
@@ -2313,7 +2354,13 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
               onChanged: () => _load(),
             ),
           ),
-        _ => const TogetherTab(),
+        _ => TogetherTab(
+            store: store,
+            txs: _txs,
+            goals: _goals,
+            contributed: _goalContributed,
+            onOpenAccount: _settings,
+          ),
       },
       bottomNavigationBar: _floatingNav(),
     );

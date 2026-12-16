@@ -24,7 +24,7 @@ const badgeCatalog = <String, (String, String, IconData)>{
   'streak_4': ('4-week streak', 'Kept a 4-week win streak', Icons.local_fire_department_rounded),
   'under_budget': ('Under budget', 'Finished a week under budget', Icons.savings_rounded),
   'wins_10': ('10 wins', 'Logged 10 daily wins', Icons.emoji_events_rounded),
-  'room_locked': ('Room champ', 'Coming with Rooms', Icons.lock_outline_rounded),
+  'room_starter': ('Room starter', 'Created or joined a savings room', Icons.groups_2_rounded),
 };
 
 String dayKeyOf(DateTime d) =>
@@ -432,8 +432,8 @@ class BadgeGrid extends StatelessWidget {
 
   Widget _badgeTile(String key) {
     final meta = badgeCatalog[key]!;
-    final locked = key == 'room_locked' || !unlocked.contains(key);
-    final showLocked = key == 'room_locked' || !unlocked.contains(key);
+    final locked = !unlocked.contains(key);
+    final showLocked = !unlocked.contains(key);
     return SizedBox(
       width: 104,
       child: GlassPanel(
@@ -443,7 +443,7 @@ class BadgeGrid extends StatelessWidget {
         child: Column(
           children: [
             Icon(
-              showLocked && key == 'room_locked' ? Icons.lock_outline_rounded : meta.$3,
+              showLocked ? Icons.lock_outline_rounded : meta.$3,
               color: showLocked ? PesaColors.textMuted : PesaColors.brand,
               size: 26,
             ),
@@ -459,7 +459,7 @@ class BadgeGrid extends StatelessWidget {
             ),
             const SizedBox(height: 4),
             Text(
-              locked && key != 'room_locked' ? 'Locked' : meta.$2,
+              locked ? 'Locked' : meta.$2,
               textAlign: TextAlign.center,
               maxLines: 2,
               overflow: TextOverflow.ellipsis,

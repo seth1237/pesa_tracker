@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import 'auth.dart';
+import 'biometrics.dart';
 import 'db.dart';
 import 'theme.dart';
 
@@ -178,6 +179,41 @@ class UnlockPinPage extends StatefulWidget {
 class _UnlockPinPageState extends State<UnlockPinPage> {
   String _pin = '';
   String? _error;
+  bool _biometricAvailable = false;
+  bool _preferBiometric = true;
+  bool _showPin = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _bootBiometric();
+  }
+
+  Future<void> _bootBiometric() async {
+    final enabled = await biometricUnlockEnabled(widget.store);
+    final supported = await deviceSupportsBiometrics();
+    if (!mounted) return;
+    setState(() {
+      _preferBiometric = enabled;
+      _biometricAvailable = supported;
+      _showPin = !(enabled && supported);
+    });
+    if (enabled && supported) {
+      await _tryBio();
+    }
+  }
+
+  Future<void> _tryBio() async {
+    final ok = await tryBiometricUnlock(reason: 'Unlock Elevate with biometrics');
+    if (!mounted) return;
+    if (ok) {
+      await markActive(widget.store);
+      if (!mounted) return;
+      widget.onUnlocked();
+      return;
+    }
+    setState(() => _showPin = true);
+  }
 
   void _tap(String d) {
     HapticFeedback.selectionClick();
@@ -216,6 +252,7 @@ class _UnlockPinPageState extends State<UnlockPinPage> {
 
   @override
   Widget build(BuildContext context) {
+    final showBioGate = _biometricAvailable && _preferBiometric && !_showPin;
     return Scaffold(
       backgroundColor: PesaColors.voidBg,
       body: SafeArea(
@@ -226,83 +263,134 @@ class _UnlockPinPageState extends State<UnlockPinPage> {
                 padding: const EdgeInsets.fromLTRB(24, 48, 24, 12),
                 child: Column(
                   children: [
-                    Text('elevate',
-                        style: elevateTitle(size: 20, color: PesaColors.lime)),
+                    Image.asset(
+                      'assets/brand/dashboard_header.png',
+                      height: 36,
+                      fit: BoxFit.contain,
+                      errorBuilder: (_, __, ___) => Text('elevate',
+                          style:
+                              elevateTitle(size: 20, color: PesaColors.lime)),
+                    ),
                     const SizedBox(height: 36),
-                    Text('Enter your\nopening PIN',
-                        textAlign: TextAlign.center,
-                        style: elevateDisplay(size: 30)),
+                    Text(
+                      showBioGate
+                          ? 'Unlock with\nfingerprint'
+                          : 'Enter your\nopening PIN',
+                      textAlign: TextAlign.center,
+                      style: elevateDisplay(size: 30),
+                    ),
                     const SizedBox(height: 10),
                     Text(
-                      'Works offline. Your account session stays signed in.',
+                      showBioGate
+                          ? 'Or use your PIN if biometrics are unavailable.'
+                          : 'Works offline. Your account session stays signed in.',
                       textAlign: TextAlign.center,
                       style: elevateBody(size: 13, color: PesaColors.textMuted),
                     ),
-                    const SizedBox(height: 36),
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        for (var i = 0; i < 6; i++)
-                          Container(
-                            width: 12,
-                            height: 12,
-                            margin: const EdgeInsets.symmetric(horizontal: 7),
-                            decoration: BoxDecoration(
-                              shape: BoxShape.circle,
-                              color: i < _pin.length
-                                  ? PesaColors.lime
-                                  : PesaColors.surface2,
+                    if (showBioGate) ...[
+                      const SizedBox(height: 40),
+                      Icon(Icons.fingerprint,
+                          size: 72, color: PesaColors.brand),
+                      const SizedBox(height: 20),
+                      FilledButton(
+                        onPressed: _tryBio,
+                        style: FilledButton.styleFrom(
+                          backgroundColor: PesaColors.lime,
+                          foregroundColor: PesaColors.onCta,
+                        ),
+                        child: Text('Try fingerprint',
+                            style: elevateBody(
+                                weight: FontWeight.w800,
+                                color: PesaColors.onCta)),
+                      ),
+                      TextButton(
+                        onPressed: () => setState(() => _showPin = true),
+                        child: Text('Use PIN instead',
+                            style: elevateBody(
+                                weight: FontWeight.w700,
+                                color: PesaColors.brand)),
+                      ),
+                    ] else ...[
+                      const SizedBox(height: 36),
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          for (var i = 0; i < 6; i++)
+                            Container(
+                              width: 12,
+                              height: 12,
+                              margin: const EdgeInsets.symmetric(horizontal: 7),
+                              decoration: BoxDecoration(
+                                shape: BoxShape.circle,
+                                color: i < _pin.length
+                                    ? PesaColors.lime
+                                    : PesaColors.surface2,
+                              ),
                             ),
-                          ),
+                        ],
+                      ),
+                      if (_error != null) ...[
+                        const SizedBox(height: 14),
+                        Text(_error!,
+                            style: elevateBody(
+                                size: 13, color: PesaColors.coral)),
                       ],
-                    ),
-                    if (_error != null) ...[
-                      const SizedBox(height: 14),
-                      Text(_error!,
-                          style: elevateBody(size: 13, color: PesaColors.coral)),
+                      if (_biometricAvailable && _preferBiometric)
+                        TextButton(
+                          onPressed: () {
+                            setState(() => _showPin = false);
+                            _tryBio();
+                          },
+                          child: Text('Use fingerprint',
+                              style: elevateBody(
+                                  weight: FontWeight.w700,
+                                  color: PesaColors.brand)),
+                        ),
                     ],
                   ],
                 ),
               ),
             ),
-            _Keypad(onDigit: _tap, onBack: _back),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(24, 8, 24, 20),
-              child: SizedBox(
-                width: double.infinity,
-                height: 52,
-                child: FilledButton(
-                  onPressed: () async {
-                    if (_pin.length < 4) {
-                      setState(() => _error = 'Use 4–6 digits.');
-                      return;
-                    }
-                    final ok = await verifyPin(widget.store, _pin);
-                    if (!mounted) return;
-                    if (!ok) {
-                      setState(() {
-                        _error = 'Wrong PIN.';
-                        _pin = '';
-                      });
-                      return;
-                    }
-                    await markActive(widget.store);
-                    if (!mounted) return;
-                    widget.onUnlocked();
-                  },
-                  style: FilledButton.styleFrom(
-                    backgroundColor: PesaColors.lime,
-                    foregroundColor: PesaColors.onCta,
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(18),
+            if (!showBioGate) ...[
+              _Keypad(onDigit: _tap, onBack: _back),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(24, 8, 24, 20),
+                child: SizedBox(
+                  width: double.infinity,
+                  height: 52,
+                  child: FilledButton(
+                    onPressed: () async {
+                      if (_pin.length < 4) {
+                        setState(() => _error = 'Use 4–6 digits.');
+                        return;
+                      }
+                      final ok = await verifyPin(widget.store, _pin);
+                      if (!mounted) return;
+                      if (!ok) {
+                        setState(() {
+                          _error = 'Wrong PIN.';
+                          _pin = '';
+                        });
+                        return;
+                      }
+                      await markActive(widget.store);
+                      if (!mounted) return;
+                      widget.onUnlocked();
+                    },
+                    style: FilledButton.styleFrom(
+                      backgroundColor: PesaColors.lime,
+                      foregroundColor: PesaColors.onCta,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(18),
+                      ),
                     ),
+                    child: Text('Unlock',
+                        style: elevateBody(
+                            weight: FontWeight.w800, color: PesaColors.onCta)),
                   ),
-                  child: Text('Unlock',
-                      style: elevateBody(
-                          weight: FontWeight.w800, color: PesaColors.onCta)),
                 ),
               ),
-            ),
+            ],
           ],
         ),
       ),

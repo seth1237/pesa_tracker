@@ -2,6 +2,12 @@
   "name": "pesa-sync",
   "version": "0.1.0",
   "private": true,
-  "scripts": { "start": "node server.js", "test": "node --test" },
-  "dependencies": { "pg": "^8.13.0" }
+  "scripts": {
+    "start": "node server.js",
+    "test": "node --test"
+  },
+  "dependencies": {
+    "nodemailer": "^6.10.1",
+    "pg": "^8.13.0"
+  }
 }

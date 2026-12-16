@@ -61,6 +61,10 @@ fi
 echo "==> Starting pesa-api on :${PORT}"
 pm2 delete pesa-api 2>/dev/null || true
 PORT="$PORT" HOST="$HOST" DATABASE_URL="$DATABASE_URL" SYNC_TOKEN="${SYNC_TOKEN:-}" \
+  SMTP_HOST="${SMTP_HOST:-}" SMTP_PORT="${SMTP_PORT:-587}" \
+  SMTP_USER="${SMTP_USER:-}" SMTP_PASS="${SMTP_PASS:-}" \
+  SMTP_FROM="${SMTP_FROM:-}" SYSTEM_FROM_NAME="${SYSTEM_FROM_NAME:-ElevateApp}" \
+  PUBLIC_BASE="${PUBLIC_BASE:-https://pesa.codewithseth.co.ke}" \
   NODE_ENV=production \
   pm2 start ecosystem.config.cjs --update-env
 pm2 save

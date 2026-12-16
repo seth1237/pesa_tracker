@@ -61,3 +61,55 @@ Future<void> notifyNeedsPurpose({
 }
 
 Future<void> clearPurposeNotifications() => _plugin.cancel(id: 7101);
+
+const _partnerChannelId = 'elevate_partners';
+const _partnerChannelName = 'Partners';
+
+Future<void> notifyPartnerSocial({
+  required int cheers,
+  required int nudges,
+}) async {
+  if (cheers <= 0 && nudges <= 0) return;
+  await initNotifications();
+  final androidPlugin = _plugin.resolvePlatformSpecificImplementation<
+      AndroidFlutterLocalNotificationsPlugin>();
+  await androidPlugin?.createNotificationChannel(
+    const AndroidNotificationChannel(
+      _partnerChannelId,
+      _partnerChannelName,
+      description: 'Cheers and gentle nudges from Elevate partners',
+      importance: Importance.defaultImportance,
+    ),
+  );
+
+  String title;
+  String body;
+  if (cheers > 0 && nudges > 0) {
+    title = 'Partner activity';
+    body =
+        '$cheers cheer${cheers == 1 ? '' : 's'} and $nudges nudge${nudges == 1 ? '' : 's'} waiting in Together';
+  } else if (cheers > 0) {
+    title = cheers == 1 ? 'You got a cheer' : '$cheers new cheers';
+    body = 'Open Together to see who celebrated with you';
+  } else {
+    title = nudges == 1 ? 'Gentle nudge' : '$nudges gentle nudges';
+    body = 'A partner sent a friendly check-in — open Together';
+  }
+
+  await _plugin.show(
+    id: 7201,
+    title: title,
+    body: body,
+    notificationDetails: const NotificationDetails(
+      android: AndroidNotificationDetails(
+        _partnerChannelId,
+        _partnerChannelName,
+        channelDescription: 'Cheers and gentle nudges from Elevate partners',
+        importance: Importance.defaultImportance,
+        priority: Priority.defaultPriority,
+        category: AndroidNotificationCategory.social,
+      ),
+    ),
+    payload: 'partners',
+  );
+}
