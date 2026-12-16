@@ -564,6 +564,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
   Future<String?> _pickCategory({String? selected}) async {
     final choice = await showModalBottomSheet<String>(
       context: context,
+      sheetAnimationStyle: elevateSheetStyle(context),
       showDragHandle: true,
       backgroundColor: PesaColors.surface,
       builder: (c) => ListView(
@@ -889,21 +890,14 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
   // --- UI pieces (light glass) ----------------------------------------------
 
   BoxDecoration get _softCard => BoxDecoration(
-        color: PesaColors.surface.withValues(alpha: PesaColors.isDark ? 0.95 : 0.55),
-        borderRadius: BorderRadius.circular(22),
+        color: PesaColors.surface,
+        borderRadius: ElevateRadii.xlAll,
         border: Border.all(
           color: PesaColors.isDark
-              ? Colors.white.withValues(alpha: 0.08)
-              : Colors.white.withValues(alpha: 0.75),
+              ? Colors.white.withValues(alpha: 0.06)
+              : PesaColors.line,
         ),
-        boxShadow: [
-          BoxShadow(
-            color: (PesaColors.isDark ? Colors.black : PesaColors.forest)
-                .withValues(alpha: PesaColors.isDark ? 0.35 : 0.06),
-            blurRadius: 24,
-            offset: const Offset(0, 10),
-          ),
-        ],
+        boxShadow: ElevateShadows.surface(PesaColors.isDark, PesaColors.forest),
       );
 
   Widget _glassCard({
@@ -911,9 +905,9 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     EdgeInsetsGeometry? padding,
     EdgeInsetsGeometry? margin,
   }) {
-    return GlassPanel(
-      margin: margin ?? const EdgeInsets.fromLTRB(16, 0, 16, 12),
-      padding: padding ?? const EdgeInsets.fromLTRB(16, 16, 16, 14),
+    return ElevateSurface(
+      margin: margin ?? const EdgeInsets.fromLTRB(ElevateSpace.md, 0, ElevateSpace.md, ElevateSpace.sm),
+      padding: padding ?? const EdgeInsets.fromLTRB(ElevateSpace.md, ElevateSpace.md, ElevateSpace.md, 14),
       child: child,
     );
   }
@@ -924,23 +918,27 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     required VoidCallback onPressed,
   }) {
     return Padding(
-      padding: const EdgeInsets.only(left: 6),
+      padding: const EdgeInsets.only(left: ElevateSpace.xxs),
       child: Tooltip(
         message: tooltip,
-        child: InkWell(
-          onTap: onPressed,
-          customBorder: const CircleBorder(),
-          child: GlassPanel(
-            borderRadius: BorderRadius.circular(20),
-            padding: EdgeInsets.zero,
-            margin: EdgeInsets.zero,
-            opacity: 0.55,
-            blur: 12,
-            shadows: const [],
-            child: SizedBox(
-              width: 40,
-              height: 40,
-              child: Icon(icon, size: 18, color: PesaColors.brand),
+        child: Semantics(
+          button: true,
+          label: tooltip,
+          child: ElevatePressable(
+            onPressed: onPressed,
+            semanticLabel: tooltip,
+            child: GlassPanel(
+              borderRadius: BorderRadius.circular(20),
+              padding: EdgeInsets.zero,
+              margin: EdgeInsets.zero,
+              opacity: 0.55,
+              blur: 12,
+              shadows: const [],
+              child: SizedBox(
+                width: ElevateTouch.min,
+                height: ElevateTouch.min,
+                child: Icon(icon, size: 18, color: PesaColors.brand),
+              ),
             ),
           ),
         ),
@@ -989,11 +987,10 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
       );
     }
 
-    return GlassPanel(
-      margin: const EdgeInsets.fromLTRB(16, 8, 16, 10),
-      padding: const EdgeInsets.all(4),
-      borderRadius: BorderRadius.circular(18),
-      opacity: 0.5,
+    return ElevateSurface(
+      margin: const EdgeInsets.fromLTRB(ElevateSpace.md, ElevateSpace.xs, ElevateSpace.md, 10),
+      padding: const EdgeInsets.all(ElevateSpace.xxs),
+      borderRadius: ElevateRadii.lgAll,
       child: Row(children: [
         seg('Today', PeriodPreset.today),
         seg('Week', PeriodPreset.week),
@@ -1028,11 +1025,10 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     required Widget delta,
   }) {
     return Expanded(
-      child: GlassPanel(
+      child: ElevateSurface(
         margin: EdgeInsets.zero,
-        padding: const EdgeInsets.fromLTRB(12, 12, 12, 12),
-        borderRadius: BorderRadius.circular(18),
-        opacity: 0.58,
+        padding: const EdgeInsets.all(ElevateSpace.sm),
+        borderRadius: ElevateRadii.lgAll,
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -2215,23 +2211,46 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     Widget item(int i, IconData icon, String label) {
       final selected = _tab == i;
       return Expanded(
-        child: InkWell(
-          onTap: () => setState(() => _tab = i),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(icon,
-                  size: 22,
-                  color: selected ? PesaColors.brand : PesaColors.textMuted),
-              const SizedBox(height: 4),
-              Text(label,
-                  style: elevateBody(
-                    size: 10,
-                    weight: selected ? FontWeight.w700 : FontWeight.w500,
-                    color:
-                        selected ? PesaColors.brand : PesaColors.textMuted,
-                  )),
-            ],
+        child: Semantics(
+          button: true,
+          selected: selected,
+          label: label,
+          child: ElevatePressable(
+            onPressed: () => setState(() => _tab = i),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(minHeight: ElevateTouch.min),
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(icon,
+                      size: 22,
+                      color: selected ? PesaColors.brand : PesaColors.textMuted),
+                  const SizedBox(height: ElevateSpace.xxs),
+                  Text(label,
+                      style: elevateBody(
+                        size: ElevateType.labelSm,
+                        weight: selected ? FontWeight.w700 : FontWeight.w500,
+                        color:
+                            selected ? PesaColors.brand : PesaColors.textMuted,
+                      )),
+                  AnimatedOpacity(
+                    duration: ElevateMotion.d(context, ElevateMotion.color),
+                    curve: ElevateMotion.c(context),
+                    opacity: selected ? 1 : 0,
+                    child: Container(
+                      margin: const EdgeInsets.only(top: 2),
+                      height: 3,
+                      width: 18,
+                      decoration: BoxDecoration(
+                        color: PesaColors.brand,
+                        borderRadius: BorderRadius.circular(2),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
           ),
         ),
       );
@@ -2240,7 +2259,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     return SafeArea(
       top: false,
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+        padding: const EdgeInsets.fromLTRB(ElevateSpace.md, 0, ElevateSpace.md, ElevateSpace.sm),
         child: SizedBox(
           height: 72,
           child: Stack(
@@ -2249,7 +2268,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
               GlassPanel(
                 margin: EdgeInsets.zero,
                 padding: EdgeInsets.zero,
-                borderRadius: BorderRadius.circular(28),
+                borderRadius: ElevateRadii.pillAll,
                 opacity: 0.72,
                 blur: 22,
                 child: SizedBox(
@@ -2265,23 +2284,21 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
               ),
               Positioned(
                 top: 0,
-                child: GestureDetector(
-                  onTap: _addCash,
-                  child: Container(
-                    width: 56,
-                    height: 56,
-                    decoration: BoxDecoration(
-                      shape: BoxShape.circle,
-                      color: PesaColors.cta,
-                      boxShadow: [
-                        BoxShadow(
-                          color: PesaColors.cta.withValues(alpha: 0.35),
-                          blurRadius: 16,
-                          offset: const Offset(0, 6),
-                        ),
-                      ],
+                child: Tooltip(
+                  message: 'Add cash',
+                  child: ElevatePressable(
+                    onPressed: _addCash,
+                    semanticLabel: 'Add cash',
+                    child: Container(
+                      width: 56,
+                      height: 56,
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        color: PesaColors.cta,
+                        boxShadow: ElevateShadows.fab(PesaColors.cta),
+                      ),
+                      child: Icon(Icons.add, color: PesaColors.onCta, size: 28),
                     ),
-                    child: Icon(Icons.add, color: PesaColors.onCta, size: 28),
                   ),
                 ),
               ),

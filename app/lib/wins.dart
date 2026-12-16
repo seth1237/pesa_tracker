@@ -358,7 +358,7 @@ class StreakStrip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return GlassPanel(
+    return ElevateSurface(
       margin: EdgeInsets.zero,
       padding: const EdgeInsets.all(16),
       child: Column(
@@ -436,36 +436,38 @@ class BadgeGrid extends StatelessWidget {
     final showLocked = !unlocked.contains(key);
     return SizedBox(
       width: 104,
-      child: GlassPanel(
-        margin: EdgeInsets.zero,
-        padding: const EdgeInsets.fromLTRB(10, 14, 10, 12),
-        opacity: showLocked ? 0.45 : 0.72,
-        child: Column(
-          children: [
-            Icon(
-              showLocked ? Icons.lock_outline_rounded : meta.$3,
-              color: showLocked ? PesaColors.textMuted : PesaColors.brand,
-              size: 26,
-            ),
-            const SizedBox(height: 8),
-            Text(
-              meta.$1,
-              textAlign: TextAlign.center,
-              style: elevateBody(
-                size: 11,
-                weight: FontWeight.w700,
-                color: showLocked ? PesaColors.textMuted : PesaColors.text,
+      child: Opacity(
+        opacity: showLocked ? 0.55 : 1,
+        child: ElevateSurface(
+          margin: EdgeInsets.zero,
+          padding: const EdgeInsets.fromLTRB(10, 14, 10, 12),
+          child: Column(
+            children: [
+              Icon(
+                showLocked ? Icons.lock_outline_rounded : meta.$3,
+                color: showLocked ? PesaColors.textMuted : PesaColors.brand,
+                size: 26,
               ),
-            ),
-            const SizedBox(height: 4),
-            Text(
-              locked ? 'Locked' : meta.$2,
-              textAlign: TextAlign.center,
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
-              style: elevateBody(size: 10, color: PesaColors.textMuted),
-            ),
-          ],
+              const SizedBox(height: 8),
+              Text(
+                meta.$1,
+                textAlign: TextAlign.center,
+                style: elevateBody(
+                  size: ElevateType.labelSm,
+                  weight: FontWeight.w700,
+                  color: showLocked ? PesaColors.textMuted : PesaColors.text,
+                ),
+              ),
+              const SizedBox(height: 4),
+              Text(
+                locked ? 'Locked' : meta.$2,
+                textAlign: TextAlign.center,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: elevateBody(size: ElevateType.label, color: PesaColors.textMuted),
+              ),
+            ],
+          ),
         ),
       ),
     );

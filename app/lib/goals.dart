@@ -119,7 +119,7 @@ class GoalsPanel extends StatelessWidget {
         ),
         const SizedBox(height: 14),
         if (active.isEmpty)
-          GlassPanel(
+          ElevateSurface(
             margin: EdgeInsets.zero,
             padding: const EdgeInsets.symmetric(vertical: 36, horizontal: 20),
             child: Column(children: [
@@ -214,7 +214,7 @@ class _GoalCard extends StatelessWidget {
       child: InkWell(
         onTap: onTap,
         borderRadius: BorderRadius.circular(22),
-        child: GlassPanel(
+        child: ElevateSurface(
           margin: EdgeInsets.zero,
           padding: const EdgeInsets.all(16),
           child: Row(children: [
@@ -296,7 +296,7 @@ class MainGoalCard extends StatelessWidget {
       child: InkWell(
         onTap: onTap,
         borderRadius: BorderRadius.circular(22),
-        child: GlassPanel(
+        child: ElevateSurface(
           margin: const EdgeInsets.fromLTRB(16, 0, 16, 12),
           padding: const EdgeInsets.all(16),
           child: Row(children: [
@@ -396,6 +396,7 @@ class _GoalDetailPageState extends State<GoalDetailPage> {
     final noteCtrl = TextEditingController();
     final ok = await showModalBottomSheet<bool>(
       context: context,
+      sheetAnimationStyle: elevateSheetStyle(context),
       isScrollControlled: true,
       backgroundColor: PesaColors.surface,
       shape: const RoundedRectangleBorder(
@@ -514,7 +515,7 @@ class _GoalDetailPageState extends State<GoalDetailPage> {
               child: ListView(
                 padding: const EdgeInsets.fromLTRB(16, 8, 16, 40),
                 children: [
-                  GlassPanel(
+                  ElevateSurface(
                     margin: EdgeInsets.zero,
                     padding: const EdgeInsets.all(20),
                     child: Column(children: [
@@ -574,7 +575,7 @@ class _GoalDetailPageState extends State<GoalDetailPage> {
                     for (final c in _contribs)
                       Padding(
                         padding: const EdgeInsets.only(bottom: 8),
-                        child: GlassPanel(
+                        child: ElevateSurface(
                           margin: EdgeInsets.zero,
                           padding: const EdgeInsets.all(12),
                           child: Row(children: [
@@ -706,6 +707,7 @@ Future<Goal?> showGoalEditor(
 
   final result = await showModalBottomSheet<Goal>(
     context: context,
+    sheetAnimationStyle: elevateSheetStyle(context),
     isScrollControlled: true,
     backgroundColor: PesaColors.surface,
     shape: const RoundedRectangleBorder(

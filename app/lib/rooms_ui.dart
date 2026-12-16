@@ -84,12 +84,23 @@ class _RoomsPanelState extends State<RoomsPanel> {
 
   @override
   Widget build(BuildContext context) {
-    if (_loading) return const Center(child: CircularProgressIndicator());
+    if (_loading) {
+      return ListView(
+        padding: const EdgeInsets.fromLTRB(ElevateSpace.md, ElevateSpace.xl, ElevateSpace.md, 110),
+        children: const [
+          ElevateSkeleton(height: 120),
+          SizedBox(height: ElevateSpace.sm),
+          ElevateSkeleton(height: 72),
+          SizedBox(height: ElevateSpace.sm),
+          ElevateSkeleton(height: 72),
+        ],
+      );
+    }
     if (!_signedIn) {
       return ListView(
         padding: const EdgeInsets.fromLTRB(16, 24, 16, 110),
         children: [
-          GlassPanel(
+          ElevateSurface(
             margin: EdgeInsets.zero,
             padding: const EdgeInsets.symmetric(vertical: 36, horizontal: 24),
             child: Column(children: [
@@ -157,12 +168,14 @@ class _RoomsPanelState extends State<RoomsPanel> {
         const SizedBox(height: 12),
         if (_error != null)
           Padding(
-            padding: const EdgeInsets.only(bottom: 10),
-            child: Text(_error!,
-                style: elevateBody(size: 13, color: PesaColors.coral)),
+            padding: const EdgeInsets.only(bottom: ElevateSpace.xs),
+            child: ElevateErrorBanner(
+              message: _error!,
+              onRetry: _reload,
+            ),
           ),
         if (_mine.isEmpty && _public.isEmpty)
-          GlassPanel(
+          ElevateSurface(
             margin: EdgeInsets.zero,
             padding: const EdgeInsets.symmetric(vertical: 36, horizontal: 20),
             child: Column(children: [
@@ -233,7 +246,7 @@ class _RoomCard extends StatelessWidget {
       child: InkWell(
         onTap: onTap,
         borderRadius: BorderRadius.circular(22),
-        child: GlassPanel(
+        child: ElevateSurface(
           margin: EdgeInsets.zero,
           padding: const EdgeInsets.all(16),
           child: Row(children: [
@@ -285,6 +298,7 @@ Future<Room?> showCreateRoomSheet(
 
   await showModalBottomSheet<void>(
     context: context,
+    sheetAnimationStyle: elevateSheetStyle(context),
     isScrollControlled: true,
     backgroundColor: PesaColors.surface,
     shape: const RoundedRectangleBorder(
@@ -412,6 +426,7 @@ Future<bool?> showJoinRoomSheet(
   final codeCtrl = TextEditingController();
   return showModalBottomSheet<bool>(
     context: context,
+    sheetAnimationStyle: elevateSheetStyle(context),
     isScrollControlled: true,
     backgroundColor: PesaColors.surface,
     shape: const RoundedRectangleBorder(
@@ -598,7 +613,16 @@ class _RoomHomePageState extends State<RoomHomePage>
       ),
       body: MistBackground(
         child: _loading || room == null
-            ? const Center(child: CircularProgressIndicator())
+            ? ListView(
+                padding: const EdgeInsets.all(ElevateSpace.md),
+                children: const [
+                  ElevateSkeleton(height: 100),
+                  SizedBox(height: ElevateSpace.sm),
+                  ElevateSkeleton(height: 160),
+                  SizedBox(height: ElevateSpace.sm),
+                  ElevateSkeleton(height: 72),
+                ],
+              )
             : TabBarView(
                 controller: _tabs,
                 children: [
@@ -624,7 +648,7 @@ class _RoomHomePageState extends State<RoomHomePage>
     return ListView(
       padding: const EdgeInsets.fromLTRB(16, 16, 16, 100),
       children: [
-        GlassPanel(
+        ElevateSurface(
           margin: EdgeInsets.zero,
           padding: const EdgeInsets.all(20),
           child: Column(children: [
@@ -673,7 +697,7 @@ class _RoomHomePageState extends State<RoomHomePage>
               style: elevateBody(size: 13, color: PesaColors.textMuted))
         else
           for (final c in _contribs) ...[
-            GlassPanel(
+            ElevateSurface(
               margin: EdgeInsets.zero,
               padding: const EdgeInsets.all(12),
               child: Row(children: [
@@ -954,19 +978,30 @@ class _RoomLeaderboardPaneState extends State<RoomLeaderboardPane> {
         ),
         Expanded(
           child: _loading
-              ? const Center(child: CircularProgressIndicator())
+              ? ListView(
+                  padding: const EdgeInsets.all(ElevateSpace.md),
+                  children: const [
+                    ElevateSkeleton(height: 64),
+                    SizedBox(height: ElevateSpace.xs),
+                    ElevateSkeleton(height: 64),
+                    SizedBox(height: ElevateSpace.xs),
+                    ElevateSkeleton(height: 64),
+                  ],
+                )
               : ListView(
-                  padding: const EdgeInsets.fromLTRB(16, 16, 16, 100),
+                  padding: const EdgeInsets.fromLTRB(ElevateSpace.md, ElevateSpace.md, ElevateSpace.md, 100),
                   children: [
                     if (_entries.isEmpty)
-                      Text('No rankings yet — log a contribution.',
-                          style: elevateBody(
-                              size: 13, color: PesaColors.textMuted))
+                      ElevateEmptyState(
+                        icon: Icons.emoji_events_outlined,
+                        title: 'No rankings yet',
+                        body: 'Log a contribution to climb the board.',
+                      )
                     else ...[
                       for (var i = 0; i < _entries.length; i++)
                         _AnimatedRankRow(
                           entry: _entries[i],
-                          delayMs: i * 90,
+                          delayMs: i * 60,
                           podium: _entries[i].rank <= 3,
                         ),
                     ],
@@ -996,27 +1031,34 @@ class _AnimatedRankRowState extends State<_AnimatedRankRow>
     with SingleTickerProviderStateMixin {
   late final AnimationController _c = AnimationController(
     vsync: this,
-    duration: const Duration(milliseconds: 520),
+    duration: ElevateMotion.page,
   );
   late final Animation<double> _fade =
       CurvedAnimation(parent: _c, curve: Curves.easeOut);
   late final Animation<Offset> _slide = Tween(
-    begin: const Offset(0, 0.25),
+    begin: const Offset(0, 0.12),
     end: Offset.zero,
-  ).animate(CurvedAnimation(parent: _c, curve: Curves.easeOutCubic));
-
-  @override
-  void initState() {
-    super.initState();
-    Future.delayed(Duration(milliseconds: widget.delayMs), () {
-      if (mounted) _c.forward();
-    });
-  }
+  ).animate(CurvedAnimation(parent: _c, curve: ElevateMotion.emphasized));
+  bool _started = false;
 
   @override
   void dispose() {
     _c.dispose();
     super.dispose();
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_started) return;
+    _started = true;
+    if (ElevateMotion.reduce(context)) {
+      _c.value = 1;
+      return;
+    }
+    Future.delayed(Duration(milliseconds: widget.delayMs.clamp(0, 180)), () {
+      if (mounted) _c.forward();
+    });
   }
 
   @override
@@ -1027,8 +1069,8 @@ class _AnimatedRankRowState extends State<_AnimatedRankRow>
       child: SlideTransition(
         position: _slide,
         child: Padding(
-          padding: const EdgeInsets.only(bottom: 10),
-          child: GlassPanel(
+          padding: const EdgeInsets.only(bottom: ElevateSpace.xs),
+          child: ElevateSurface(
             margin: EdgeInsets.zero,
             padding: const EdgeInsets.all(14),
             child: Row(children: [
@@ -1172,7 +1214,7 @@ class _RoomSettingsPageState extends State<RoomSettingsPage> {
                 },
                 style: FilledButton.styleFrom(
                   backgroundColor: PesaColors.coral,
-                  foregroundColor: Colors.white,
+                  foregroundColor: PesaColors.onCta,
                 ),
                 child: const Text('Leave room'),
               ),
@@ -1186,7 +1228,7 @@ class _RoomSettingsPageState extends State<RoomSettingsPage> {
                 },
                 style: FilledButton.styleFrom(
                   backgroundColor: PesaColors.coral,
-                  foregroundColor: Colors.white,
+                  foregroundColor: PesaColors.onCta,
                 ),
                 child: const Text('Close room'),
               ),

@@ -139,13 +139,22 @@ class _PartnersPanelState extends State<PartnersPanel> {
   @override
   Widget build(BuildContext context) {
     if (_loading) {
-      return const Center(child: CircularProgressIndicator());
+      return ListView(
+        padding: const EdgeInsets.fromLTRB(ElevateSpace.md, ElevateSpace.xl, ElevateSpace.md, 110),
+        children: const [
+          ElevateSkeleton(height: 120),
+          SizedBox(height: ElevateSpace.sm),
+          ElevateSkeleton(height: 72),
+          SizedBox(height: ElevateSpace.sm),
+          ElevateSkeleton(height: 72),
+        ],
+      );
     }
     if (!_signedIn) {
       return ListView(
         padding: const EdgeInsets.fromLTRB(16, 24, 16, 110),
         children: [
-          GlassPanel(
+          ElevateSurface(
             margin: EdgeInsets.zero,
             padding: const EdgeInsets.symmetric(vertical: 36, horizontal: 24),
             child: Column(children: [
@@ -203,9 +212,11 @@ class _PartnersPanelState extends State<PartnersPanel> {
         const SizedBox(height: 12),
         if (_error != null)
           Padding(
-            padding: const EdgeInsets.only(bottom: 10),
-            child: Text(_error!,
-                style: elevateBody(size: 13, color: PesaColors.coral)),
+            padding: const EdgeInsets.only(bottom: ElevateSpace.xs),
+            child: ElevateErrorBanner(
+              message: _error!,
+              onRetry: _reload,
+            ),
           ),
         Builder(builder: (context) {
           final active = _items
@@ -219,7 +230,7 @@ class _PartnersPanelState extends State<PartnersPanel> {
               .toList();
 
           if (active.isEmpty && sent.isEmpty && incoming.isEmpty) {
-            return GlassPanel(
+            return ElevateSurface(
               margin: EdgeInsets.zero,
               padding:
                   const EdgeInsets.symmetric(vertical: 36, horizontal: 20),
@@ -374,7 +385,7 @@ class _PartnerCard extends StatelessWidget {
       child: InkWell(
         onTap: onTap,
         borderRadius: BorderRadius.circular(22),
-        child: GlassPanel(
+        child: ElevateSurface(
           margin: EdgeInsets.zero,
           padding: const EdgeInsets.all(16),
           child: Row(children: [
@@ -434,7 +445,7 @@ class _SentInviteCard extends StatelessWidget {
     final target = (p.inviteEmail != null && p.inviteEmail!.isNotEmpty)
         ? p.inviteEmail!
         : p.peerName;
-    return GlassPanel(
+    return ElevateSurface(
       margin: EdgeInsets.zero,
       padding: const EdgeInsets.all(16),
       child: Column(
@@ -509,6 +520,7 @@ Future<Partnership?> showPartnerInviteSheet(
 
   await showModalBottomSheet<void>(
     context: context,
+    sheetAnimationStyle: elevateSheetStyle(context),
     isScrollControlled: true,
     backgroundColor: PesaColors.surface,
     shape: const RoundedRectangleBorder(
@@ -691,6 +703,7 @@ Future<bool?> showPartnerJoinSheet(
   var level = 0;
   return showModalBottomSheet<bool>(
     context: context,
+    sheetAnimationStyle: elevateSheetStyle(context),
     isScrollControlled: true,
     backgroundColor: PesaColors.surface,
     shape: const RoundedRectangleBorder(
@@ -882,7 +895,7 @@ class _PartnerDetailPageState extends State<PartnerDetailPage> {
               child: ListView(
                 padding: const EdgeInsets.fromLTRB(16, 8, 16, 40),
                 children: [
-                  GlassPanel(
+                  ElevateSurface(
                     margin: EdgeInsets.zero,
                     padding: const EdgeInsets.all(20),
                     child: Column(children: [
@@ -926,7 +939,7 @@ class _PartnerDetailPageState extends State<PartnerDetailPage> {
                     for (final e in snap.purposeTotals!.entries)
                       Padding(
                         padding: const EdgeInsets.only(bottom: 6),
-                        child: GlassPanel(
+                        child: ElevateSurface(
                           margin: EdgeInsets.zero,
                           padding: const EdgeInsets.all(12),
                           child: Row(children: [
@@ -1070,13 +1083,22 @@ class _SharingCentrePageState extends State<SharingCentrePage> {
       ),
       body: MistBackground(
         child: _loading
-            ? const Center(child: CircularProgressIndicator())
+            ? ListView(
+                padding: const EdgeInsets.fromLTRB(ElevateSpace.md, ElevateSpace.md, ElevateSpace.md, 40),
+                children: const [
+                  ElevateSkeleton(height: 80),
+                  SizedBox(height: ElevateSpace.sm),
+                  ElevateSkeleton(height: 120),
+                ],
+              )
             : ListView(
-                padding: const EdgeInsets.fromLTRB(16, 8, 16, 40),
+                padding: const EdgeInsets.fromLTRB(ElevateSpace.md, ElevateSpace.xs, ElevateSpace.md, 40),
                 children: [
                   if (_error != null)
-                    Text(_error!,
-                        style: elevateBody(color: PesaColors.coral)),
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: ElevateSpace.sm),
+                      child: ElevateErrorBanner(message: _error!, onRetry: _load),
+                    ),
                   Text(
                     'Control what each partner can see. You can pause or stop anytime.',
                     style: elevateBody(size: 13, color: PesaColors.textMuted),
@@ -1087,7 +1109,7 @@ class _SharingCentrePageState extends State<SharingCentrePage> {
                         style: elevateBody(color: PesaColors.textMuted))
                   else
                     for (final p in _partners) ...[
-                      GlassPanel(
+                      ElevateSurface(
                         margin: EdgeInsets.zero,
                         padding: const EdgeInsets.all(14),
                         child: Column(
@@ -1145,7 +1167,7 @@ class _SharingCentrePageState extends State<SharingCentrePage> {
                       onPressed: _stopAll,
                       style: FilledButton.styleFrom(
                         backgroundColor: PesaColors.coral,
-                        foregroundColor: Colors.white,
+                        foregroundColor: PesaColors.onCta,
                       ),
                       child: const Text('Stop all sharing'),
                     ),
