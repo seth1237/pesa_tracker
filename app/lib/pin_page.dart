@@ -406,21 +406,21 @@ class _Keypad extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    Widget key(String label, {VoidCallback? onTap, Widget? child}) {
+    Widget key(String label, {VoidCallback? onTap, Widget? child, String? semanticLabel}) {
       return Expanded(
         child: Padding(
-          padding: const EdgeInsets.all(6),
-          child: Material(
-            color: PesaColors.surface,
-            borderRadius: BorderRadius.circular(18),
-            child: InkWell(
-              borderRadius: BorderRadius.circular(18),
-              onTap: onTap,
+          padding: const EdgeInsets.all(ElevateSpace.xxs + 2),
+          child: ElevatePressable(
+            onPressed: onTap,
+            semanticLabel: semanticLabel ?? label,
+            child: Material(
+              color: PesaColors.surface,
+              borderRadius: ElevateRadii.lgAll,
               child: SizedBox(
                 height: 56,
                 child: Center(
                   child: child ??
-                      Text(label, style: elevateTitle(size: 22)),
+                      Text(label, style: elevateTitle(size: ElevateType.titleLg - 2)),
                 ),
               ),
             ),
@@ -446,6 +446,7 @@ class _Keypad extends StatelessWidget {
             key('0', onTap: () => onDigit('0')),
             key('',
                 onTap: onBack,
+                semanticLabel: 'Delete',
                 child: Icon(Icons.backspace_outlined,
                     color: PesaColors.textMuted)),
           ]),

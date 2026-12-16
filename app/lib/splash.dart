@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'theme.dart';
 
 /// Dark brand splash: mark rises with a soft lime glow.
+/// Single orchestrated moment; respects reduced motion.
 class ElevateSplash extends StatefulWidget {
   final VoidCallback onDone;
   const ElevateSplash({super.key, required this.onDone});
@@ -17,11 +18,15 @@ class _ElevateSplashState extends State<ElevateSplash>
   late final Animation<double> _fade;
   late final Animation<double> _rise;
   late final Animation<double> _glow;
+  bool _started = false;
 
   @override
   void initState() {
     super.initState();
-    _c = AnimationController(vsync: this, duration: const Duration(milliseconds: 1400));
+    _c = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 1100),
+    );
     _fade = CurvedAnimation(
       parent: _c,
       curve: const Interval(0.0, 0.45, curve: Curves.easeOut),
@@ -34,8 +39,23 @@ class _ElevateSplashState extends State<ElevateSplash>
       parent: _c,
       curve: const Interval(0.3, 1.0, curve: Curves.easeInOut),
     ));
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_started) return;
+    _started = true;
+    final reduce = ElevateMotion.reduce(context);
+    if (reduce) {
+      _c.value = 1;
+      Future<void>.delayed(const Duration(milliseconds: 120), () {
+        if (mounted) widget.onDone();
+      });
+      return;
+    }
     _c.forward().whenComplete(() async {
-      await Future<void>.delayed(const Duration(milliseconds: 240));
+      await Future<void>.delayed(const Duration(milliseconds: 200));
       if (mounted) widget.onDone();
     });
   }
@@ -97,16 +117,20 @@ class _ElevateSplashState extends State<ElevateSplash>
                           child: Icon(Icons.north_east_rounded,
                               color: PesaColors.brand, size: 34),
                         ),
-                        const SizedBox(height: 22),
+                        const SizedBox(height: ElevateSpace.lg),
                         Text('elevate',
                             style: elevateTitle(
-                                size: 32, color: PesaColors.brand)),
-                        const SizedBox(height: 10),
+                                size: ElevateType.titleLg + 8,
+                                color: PesaColors.brand)),
+                        const SizedBox(height: ElevateSpace.xs + 2),
                         Text(
                           'Money, clearly',
                           style: elevateLabel(
-                              size: 11, color: PesaColors.textMuted),
+                              size: ElevateType.labelSm,
+                              color: PesaColors.textMuted),
                         ),
+                        const SizedBox(height: ElevateSpace.sm),
+                        GoldUnderline(width: 36),
                       ],
                     ),
                   ),

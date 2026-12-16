@@ -843,6 +843,17 @@ ThemeData buildPesaTheme({required bool dark}) {
   );
 }
 
+/// Sheet enter/exit: 300–400ms emphasized; reverse same direction; reduced-motion off.
+AnimationStyle elevateSheetStyle(BuildContext context) {
+  if (ElevateMotion.reduce(context)) return AnimationStyle.noAnimation;
+  return AnimationStyle(
+    duration: ElevateMotion.sheet,
+    reverseDuration: ElevateMotion.sheet,
+    curve: ElevateMotion.emphasized,
+    reverseCurve: ElevateMotion.emphasized,
+  );
+}
+
 LinearGradient tealHeroGradient({bool dark = false}) => LinearGradient(
       begin: Alignment.topLeft,
       end: Alignment.bottomRight,
