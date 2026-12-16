@@ -25,4 +25,6 @@ flutter:
   uses-material-design: true
   assets:
     - assets/brand/elevate_app_icon.png
+    - assets/brand/elevate_app_icon_512.png
+    - assets/brand/elevate_app_icon_1024.png
     - assets/brand/dashboard_header.png
